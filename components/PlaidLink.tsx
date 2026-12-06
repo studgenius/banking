@@ -23,7 +23,6 @@ const PlaidLink = ({ user, variant }: PlaidLinkProps) => {
     const onSuccess = useCallback<PlaidLinkOnSuccess>(async (public_token: string) => {
         await exchangePublicToken({
             publicToken: public_token,
-            user,
         })
 
         router.push('/');

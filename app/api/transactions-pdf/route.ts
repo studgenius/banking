@@ -49,6 +49,9 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   try {
     const user = await getLoggedInUser();
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
     const accountsRes = await getAccounts({ userId: user.$id });
 
     const allAccounts = await Promise.all(

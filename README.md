@@ -35,3 +35,15 @@ The easiest way to deploy your Next.js app is to use the [Vercel Platform](https
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
 # banking
+
+## Security configuration
+
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `TOKEN_ENCRYPTION_KEY` | Yes in production | 32 random bytes, base64. Encrypts provider access tokens at rest (AES-256-GCM). Generate with `openssl rand -base64 32`. Keep it out of the database and back it up: losing it means relinking banks. |
+
+Rules for contributors:
+
+- Every export of a `"use server"` file is a public endpoint. Read the user from the session (`getLoggedInUser`) and never trust a user or bank ID sent by the browser.
+- Data access without checks lives in `lib/server/` and must not be imported from client components or re-exported from server actions.
+- Existing plain-text access tokens keep working and are read as-is; new links are stored encrypted.
