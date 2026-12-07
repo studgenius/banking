@@ -3,7 +3,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import * as z from "zod";
 
@@ -64,14 +64,14 @@ const fields: {
         },
         {
             name: "sharableId",
-            label: "Receiver's Plaid Sharable Id",
-            placeholder: "Enter the public account number",
+            label: "Receiver's Share ID",
+            placeholder: "The share ID shown on the receiver's account",
             type: "input",
         },
         {
             name: "amount",
-            label: "Amount",
-            placeholder: "ex: 5.00",
+            label: "Amount (FCFA)",
+            placeholder: "ex: 5000",
             type: "input",
         },
     ];
@@ -83,6 +83,8 @@ interface PaymentTransferFormProps {
 const PaymentTransferForm = ({ accounts }: PaymentTransferFormProps) => {
     const router = useRouter();
     const [isLoading, setIsLoading] = useState(false);
+    // One key per transfer attempt, so a double click or retry never sends twice.
+    const idempotencyKey = useRef<string>(crypto.randomUUID());
 
     const form = useForm<FormValues>({
         resolver: zodResolver(formSchema),
@@ -100,6 +102,7 @@ const PaymentTransferForm = ({ accounts }: PaymentTransferFormProps) => {
 
         try {
             const result = await submitTransfer({
+                idempotencyKey: idempotencyKey.current,
                 senderBankId: data.senderBank,
                 sharableId: data.sharableId,
                 amount: data.amount,
@@ -112,6 +115,7 @@ const PaymentTransferForm = ({ accounts }: PaymentTransferFormProps) => {
                 return;
             }
 
+            idempotencyKey.current = crypto.randomUUID();
             form.reset();
             router.push("/");
         } catch (error) {

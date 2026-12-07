@@ -1,108 +1,232 @@
-// Server-only data access. These functions do NOT check who is calling, so they
+// Server-only data access on Supabase, using the secret key (bypasses
+// row-level security). These functions do NOT check who is calling, so they
 // must never be exported from a "use server" file. Server actions and route
 // handlers call them only after checking the signed-in user.
-import { ID, Query } from "node-appwrite";
-import { createAdminClient } from "../appwrite";
-import { parseStringify } from "../utils";
+import { randomUUID } from "node:crypto";
+import { createAdminClient } from "../supabase/server";
 import { decryptSecret, encryptSecret } from "./crypto";
 
-const {
-    APPWRITE_DATABASE_ID: DATABASE_ID,
-    APPWRITE_USER_COLLECTION_ID: USER_COLLECTION_ID,
-    APPWRITE_BANK_COLLECTION_ID: BANK_COLLECTION_ID,
-    APPWRITE_TRANSACTION_COLLECTION_ID: TRANSACTION_COLLECTION_ID,
-} = process.env;
+type AccountRow = {
+    id: string;
+    owner_id: string;
+    kind: string;
+    provider: string;
+    display_name: string;
+    currency: string;
+    status: string;
+    masked_number: string | null;
+    external_ref: string | null;
+    provider_token_encrypted: string | null;
+    share_id: string;
+};
 
-function withDecryptedToken(bank: any): Bank | null {
-    if (!bank) return null;
-    const plain = parseStringify(bank);
-    plain.accessToken = decryptSecret(plain.accessToken);
-    return plain;
+function toBank(row: AccountRow): Bank {
+    return {
+        $id: row.id,
+        userId: row.owner_id,
+        accountId: row.external_ref ?? "",
+        accessToken: decryptSecret(row.provider_token_encrypted),
+        sharableId: row.share_id,
+        kind: row.kind,
+        provider: row.provider,
+        displayName: row.display_name,
+        maskedNumber: row.masked_number ?? "",
+        currency: row.currency,
+        status: row.status,
+    };
 }
 
-export async function getUserInfo({ userId }: getUserInfoProps) {
-    const { database } = await createAdminClient();
-    const user = await database.listDocuments({
-        databaseId: DATABASE_ID!,
-        collectionId: USER_COLLECTION_ID!,
-        queries: [Query.equal("userId", [userId])],
-    });
-    return parseStringify(user.documents[0]);
+function fail(context: string, error: { message: string } | null): never {
+    throw new Error(`${context}: ${error?.message ?? "unknown error"}`);
 }
 
-export async function createBankAccount(props: createBankAccountProps) {
-    const { database } = await createAdminClient();
-    const bankAccount = await database.createDocument({
-        databaseId: DATABASE_ID!,
-        collectionId: BANK_COLLECTION_ID!,
-        documentId: ID.unique(),
-        data: { ...props, accessToken: encryptSecret(props.accessToken) },
-    });
-    return parseStringify(bankAccount);
+export async function getUserInfo({ userId }: getUserInfoProps): Promise<User | null> {
+    const db = createAdminClient();
+    const [{ data: profile, error }, { data: authUser }] = await Promise.all([
+        db.from("profiles").select("*").eq("id", userId).maybeSingle(),
+        db.auth.admin.getUserById(userId),
+    ]);
+    if (error) fail("getUserInfo", error);
+    if (!profile) return null;
+    return {
+        $id: profile.id,
+        userId: profile.id,
+        email: authUser?.user?.email ?? "",
+        firstName: profile.first_name,
+        lastName: profile.last_name,
+        name: `${profile.first_name} ${profile.last_name}`.trim(),
+        address1: profile.address_line ?? "",
+        city: profile.city ?? "",
+        dateOfBirth: profile.date_of_birth ?? "",
+        phone: profile.phone_e164 ?? "",
+        preferredLanguage: profile.preferred_language,
+        kycTier: profile.kyc_tier,
+    };
+}
+
+export async function updateProfile(userId: string, fields: Record<string, unknown>) {
+    const { error } = await createAdminClient().from("profiles").update(fields).eq("id", userId);
+    if (error) fail("updateProfile", error);
+}
+
+export async function createBankAccount(props: {
+    userId: string;
+    kind: string;
+    provider: string;
+    displayName: string;
+    maskedNumber?: string | null;
+    externalRef: string;
+    accessToken?: string;
+}): Promise<Bank> {
+    const { data, error } = await createAdminClient()
+        .from("financial_accounts")
+        .insert({
+            owner_id: props.userId,
+            kind: props.kind,
+            provider: props.provider,
+            display_name: props.displayName,
+            masked_number: props.maskedNumber ?? null,
+            external_ref: props.externalRef,
+            provider_token_encrypted: props.accessToken ? encryptSecret(props.accessToken) : null,
+        })
+        .select("*")
+        .single();
+    if (error) fail("createBankAccount", error);
+    return toBank(data as AccountRow);
 }
 
 export async function getBanks({ userId }: getBanksProps): Promise<Bank[]> {
-    const { database } = await createAdminClient();
-    const banks = await database.listDocuments({
-        databaseId: DATABASE_ID!,
-        collectionId: BANK_COLLECTION_ID!,
-        queries: [Query.equal("userId", [userId])],
-    });
-    return banks.documents.map((b) => withDecryptedToken(b)!);
+    const { data, error } = await createAdminClient()
+        .from("financial_accounts")
+        .select("*")
+        .eq("owner_id", userId)
+        .neq("status", "closed")
+        .order("created_at");
+    if (error) fail("getBanks", error);
+    return (data as AccountRow[]).map(toBank);
 }
 
 export async function getBank({ documentId }: getBankProps): Promise<Bank | null> {
-    const { database } = await createAdminClient();
-    const bank = await database.listDocuments({
-        databaseId: DATABASE_ID!,
-        collectionId: BANK_COLLECTION_ID!,
-        queries: [Query.equal("$id", [documentId])],
-    });
-    return withDecryptedToken(bank.documents[0]);
+    const { data, error } = await createAdminClient()
+        .from("financial_accounts")
+        .select("*")
+        .eq("id", documentId)
+        .maybeSingle();
+    if (error) fail("getBank", error);
+    return data ? toBank(data as AccountRow) : null;
 }
 
-async function findOneBank(field: string, value: string): Promise<Bank | null> {
-    const { database } = await createAdminClient();
-    const bank = await database.listDocuments({
-        databaseId: DATABASE_ID!,
-        collectionId: BANK_COLLECTION_ID!,
-        queries: [Query.equal(field, [value])],
-    });
-    if (bank.total !== 1) return null;
-    return withDecryptedToken(bank.documents[0]);
-}
-
-export async function getBankByAccountId({ accountId }: getBankByAccountIdProps) {
-    return findOneBank("accountId", accountId);
-}
-
-/**
- * Finds the bank a share ID points to. Older records stored base64 of the
- * account ID as their share ID; new ones are random. Both match directly.
- */
 export async function getBankBySharableId(sharableId: string): Promise<Bank | null> {
-    return findOneBank("sharableId", sharableId);
+    const { data, error } = await createAdminClient()
+        .from("financial_accounts")
+        .select("*")
+        .eq("share_id", sharableId)
+        .maybeSingle();
+    if (error) fail("getBankBySharableId", error);
+    return data ? toBank(data as AccountRow) : null;
 }
 
-export async function createTransaction(transaction: CreateTransactionProps) {
-    const { database } = await createAdminClient();
-    const newTransaction = await database.createDocument(
-        DATABASE_ID!,
-        TRANSACTION_COLLECTION_ID!,
-        ID.unique(),
-        { channel: "online", category: "Transfer", ...transaction }
-    );
-    return parseStringify(newTransaction);
+/** Ledger balances (minor units) for the given accounts. */
+export async function getBalances(accountIds: string[]): Promise<Record<string, number>> {
+    if (accountIds.length === 0) return {};
+    const { data, error } = await createAdminClient()
+        .from("ledger_balances")
+        .select("financial_account_id, balance_minor")
+        .in("financial_account_id", accountIds);
+    if (error) fail("getBalances", error);
+    const balances: Record<string, number> = {};
+    for (const id of accountIds) balances[id] = 0;
+    for (const row of data ?? []) balances[row.financial_account_id] = Number(row.balance_minor);
+    return balances;
 }
 
+/** Ledger transfers into or out of an account, newest first, in the shape the UI uses. */
 export async function getTransactionsByBankId({ bankId }: getTransactionsByBankIdProps) {
-    const { database } = await createAdminClient();
-    const [sent, received] = await Promise.all([
-        database.listDocuments(DATABASE_ID!, TRANSACTION_COLLECTION_ID!, [Query.equal("senderBankId", bankId)]),
-        database.listDocuments(DATABASE_ID!, TRANSACTION_COLLECTION_ID!, [Query.equal("receiverBankId", bankId)]),
-    ]);
-    return parseStringify({
-        total: sent.total + received.total,
-        documents: [...sent.documents, ...received.documents],
+    const { data, error } = await createAdminClient()
+        .from("transfers")
+        .select("id, from_account_id, to_account_id, amount_minor, status, rail, note, created_at")
+        .or(`from_account_id.eq.${bankId},to_account_id.eq.${bankId}`)
+        .order("created_at", { ascending: false })
+        .limit(200);
+    if (error) fail("getTransactionsByBankId", error);
+    return (data ?? []).map((t) => ({
+        $id: t.id,
+        name: t.note || (t.from_account_id ? "Transfer" : "Deposit"),
+        amount: Number(t.amount_minor),
+        $createdAt: t.created_at,
+        channel: t.rail,
+        category: t.from_account_id ? "Transfer" : "Deposit",
+        senderBankId: t.from_account_id,
+        receiverBankId: t.to_account_id,
+        status: t.status,
+    }));
+}
+
+export async function postInternalTransfer(args: {
+    fromAccountId: string;
+    toAccountId: string;
+    amountMinor: number;
+    idempotencyKey: string;
+    userId: string;
+    note?: string;
+    recipientEmail?: string;
+}): Promise<string> {
+    const { data, error } = await createAdminClient().rpc("post_internal_transfer", {
+        p_from_account: args.fromAccountId,
+        p_to_account: args.toAccountId,
+        p_amount_minor: args.amountMinor,
+        p_idempotency_key: args.idempotencyKey,
+        p_created_by: args.userId,
+        p_note: args.note ?? null,
+        p_recipient_email: args.recipientEmail ?? null,
     });
+    if (error) throw new LedgerError(error.message);
+    return data as string;
+}
+
+export async function postDeposit(args: {
+    toAccountId: string;
+    amountMinor: number;
+    userId: string;
+    note?: string;
+    idempotencyKey?: string;
+}): Promise<string> {
+    const { data, error } = await createAdminClient().rpc("post_deposit", {
+        p_to_account: args.toAccountId,
+        p_amount_minor: args.amountMinor,
+        p_idempotency_key: args.idempotencyKey ?? randomUUID(),
+        p_created_by: args.userId,
+        p_note: args.note ?? null,
+    });
+    if (error) throw new LedgerError(error.message);
+    return data as string;
+}
+
+/** An error raised by the ledger functions, such as "insufficient funds". */
+export class LedgerError extends Error {}
+
+/** Append-only audit trail. Never throws: auditing must not break the action. */
+export async function writeAudit(entry: {
+    actorId?: string | null;
+    action: string;
+    targetType?: string;
+    targetId?: string;
+    ip?: string | null;
+    userAgent?: string | null;
+    metadata?: Record<string, unknown>;
+}) {
+    try {
+        const { error } = await createAdminClient().from("audit_log").insert({
+            actor_id: entry.actorId ?? null,
+            action: entry.action,
+            target_type: entry.targetType ?? null,
+            target_id: entry.targetId ?? null,
+            ip: entry.ip ?? null,
+            user_agent: entry.userAgent ?? null,
+            metadata: entry.metadata ?? {},
+        });
+        if (error) console.error("audit_log insert failed:", error.message);
+    } catch (e) {
+        console.error("audit_log insert failed:", e);
+    }
 }

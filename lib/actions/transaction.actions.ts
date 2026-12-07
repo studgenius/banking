@@ -1,26 +1,43 @@
 "use server";
 
-import { parseStringify } from "../utils";
-import { createTransaction, getBank, getBankBySharableId } from "../server/data";
+import { randomUUID } from "node:crypto";
+import { headers } from "next/headers";
+import { getBank, getBankBySharableId, LedgerError, postInternalTransfer, writeAudit } from "../server/data";
 import { getLoggedInUser } from "./user.actions";
+import { createSessionClient } from "../supabase/server";
+
+const LEDGER_MESSAGES: Record<string, string> = {
+    "insufficient funds": "There isn't enough money in this account.",
+    "destination account is not active": "The receiving account can't accept money right now.",
+    "source account is not an active account of this user": "This account can't send money right now.",
+};
 
 // Server action: callable from the browser, so it trusts nothing but the
-// session. The sender bank must belong to the signed-in user, and the receiver
-// is found from their share ID on the server.
+// session. The sender account must belong to the signed-in user, the receiver
+// is found from their share ID, and the ledger moves the money atomically.
 export const submitTransfer = async ({
     senderBankId,
     sharableId,
     amount,
     name,
     email,
-}: SubmitTransferProps): Promise<{ ok: true; transaction: any } | { ok: false; error: string }> => {
+    idempotencyKey,
+}: SubmitTransferProps): Promise<{ ok: true; transferId: string } | { ok: false; error: string }> => {
     try {
         const user = await getLoggedInUser();
         if (!user) return { ok: false, error: "Please sign in again." };
 
-        const amountNumber = Number(amount);
-        if (!Number.isFinite(amountNumber) || amountNumber <= 0) {
-            return { ok: false, error: "Enter an amount greater than zero." };
+        // Sending money needs a session that passed two-step sign-in.
+        const supabase = await createSessionClient();
+        const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+        if (aal?.currentLevel !== "aal2") {
+            return { ok: false, error: "Turn on two-step sign-in in Security before sending money." };
+        }
+
+        // XAF has no minor unit: amounts are whole francs.
+        const amountMinor = Number(amount);
+        if (!Number.isInteger(amountMinor) || amountMinor <= 0) {
+            return { ok: false, error: "Enter a whole number of FCFA greater than zero." };
         }
 
         const [senderBank, receiverBank] = await Promise.all([
@@ -38,20 +55,33 @@ export const submitTransfer = async ({
             return { ok: false, error: "You cannot send money to the same account." };
         }
 
-        // TODO (Phase 2): move the money through a real rail adapter before
-        // recording the transaction. Today only the record is created.
-        const transaction = await createTransaction({
-            name,
-            amount: String(amountNumber),
-            senderId: senderBank.userId,
-            senderBankId: senderBank.$id,
-            receiverId: receiverBank.userId,
-            receiverBankId: receiverBank.$id,
-            email,
+        // TODO (Phase 3): run the risk engine here and hold or step up when needed.
+        const transferId = await postInternalTransfer({
+            fromAccountId: senderBank.$id,
+            toAccountId: receiverBank.$id,
+            amountMinor,
+            idempotencyKey: idempotencyKey || randomUUID(),
+            userId: user.$id,
+            note: name || undefined,
+            recipientEmail: email || undefined,
         });
 
-        return { ok: true, transaction: parseStringify(transaction) };
+        const h = await headers();
+        await writeAudit({
+            actorId: user.$id,
+            action: "transfer.create",
+            targetType: "transfer",
+            targetId: transferId,
+            ip: h.get("x-forwarded-for")?.split(",")[0]?.trim() || null,
+            userAgent: h.get("user-agent"),
+            metadata: { amountMinor, from: senderBank.$id, to: receiverBank.$id },
+        });
+
+        return { ok: true, transferId };
     } catch (error) {
+        if (error instanceof LedgerError) {
+            return { ok: false, error: LEDGER_MESSAGES[error.message] ?? "The transfer could not be completed." };
+        }
         console.error("Transfer failed:", error);
         return { ok: false, error: "The transfer could not be completed." };
     }

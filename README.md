@@ -40,22 +40,18 @@ Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/bui
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` | Yes | Project URL, from Supabase **Project Settings > Data API**. |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Yes | The `sb_publishable_…` key. `NEXT_PUBLIC_SUPABASE_ANON_KEY` is accepted too. |
+| `SUPABASE_SECRET_KEY` | Yes | The `sb_secret_…` key, server only. `SUPABASE_SERVICE_ROLE_KEY` is accepted too. Never prefix it with `NEXT_PUBLIC_`. |
+| `PLAID_CLIENT_ID`, `PLAID_SECRET` | For linking demo banks | Plaid sandbox credentials. |
+| `SANDBOX_MODE` | No | `true` shows an "Add test funds" button on My Banks, so transfers can be tried. Never set it in a real deployment. |
 | `TOKEN_ENCRYPTION_KEY` | Yes in production | 32 random bytes, base64. Encrypts provider access tokens at rest (AES-256-GCM). Generate with `openssl rand -base64 32`. Keep it out of the database and back it up: losing it means relinking banks. |
 
 Rules for contributors:
 
 - Every export of a `"use server"` file is a public endpoint. Read the user from the session (`getLoggedInUser`) and never trust a user or bank ID sent by the browser.
 - Data access without checks lives in `lib/server/` and must not be imported from client components or re-exported from server actions.
-- Existing plain-text access tokens keep working and are read as-is; new links are stored encrypted.
-
-## Setting up Appwrite
-
-1. Create a project at [cloud.appwrite.io](https://cloud.appwrite.io) and note its project ID and endpoint.
-2. Under **Overview > Integrations > API keys**, create a key with the `databases`, `collections`, `attributes`, `indexes`, `documents`, `users` and `sessions` scopes.
-3. Run `APPWRITE_ENDPOINT=... APPWRITE_PROJECT=... APPWRITE_API_KEY=... node scripts/setup-appwrite.mjs`. It creates the database, collections and indexes and prints the env vars.
-4. Put those env vars, plus the Plaid, Dwolla and `TOKEN_ENCRYPTION_KEY` vars, in `.env.local` and in Vercel for both Production and Preview.
-
-The build itself needs no env vars; missing ones only fail at request time.
+- Provider tokens are always stored encrypted.
 
 ## Supabase database (replacing Appwrite)
 
@@ -75,3 +71,15 @@ Key rules the schema enforces:
 - Every journal entry must balance to zero; postings, journal entries, risk events and the audit log cannot be edited or deleted.
 - Browsers can only read their own rows and never see provider tokens. All writes go through the server with the service role key.
 - `post_internal_transfer(...)` moves money atomically, with an idempotency key, an ownership check and a no-overdraft check. Only the service role can call it.
+
+### Supabase Auth settings
+
+- **Authentication > URL Configuration:** set **Site URL** to your Vercel domain and add `https://<your-domain>/auth/callback` (and `http://localhost:3000/auth/callback` for local work) to **Redirect URLs**. Sign-up confirmation links land there.
+- Email confirmation is on by default; new users must click the link before they can sign in.
+
+### Two-step sign-in and devices
+
+- Users turn on two-step sign-in (an authenticator app, TOTP) under **Security**. Supabase enables TOTP MFA on every project by default.
+- Once it is on, the proxy sends a signed-in user to `/mfa` until they enter a code.
+- Sending money requires a session that passed two-step sign-in.
+- Each sign-in records the device (a random httpOnly cookie, stored hashed). A new device creates a risk event and an alert. Users can remove devices and sign out all other sessions.

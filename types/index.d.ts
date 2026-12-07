@@ -10,16 +10,17 @@ declare type SearchParamProps = {
 declare type SignUpParams = {
   firstName: string;
   lastName: string;
-  address1: string;
-  apt?: string;
-  city: string;
-  state: string;
-  postalCode: string;
-  dateOfBirth: string;
-  ssn: string;
+  address1?: string;
+  city?: string;
+  dateOfBirth?: string;
   email: string;
   password: string;
 };
+
+declare type SignUpResult =
+  | { ok: true; needsEmailConfirmation: true }
+  | { ok: true; needsEmailConfirmation: false; user: User }
+  | { ok: false; error: string };
 
 declare type LoginUser = {
   email: string;
@@ -30,18 +31,15 @@ declare type User = {
   $id: string;
   email: string;
   userId: string;
-  dwollaCustomerUrl: string;
-  dwollaCustomerId: string;
   firstName: string;
   lastName: string;
   name: string;
   address1: string;
-  apt?: string;
   city: string;
-  state: string;
-  postalCode: string;
   dateOfBirth: string;
-  ssn: string;
+  phone: string;
+  preferredLanguage: "fr" | "en";
+  kycTier: number;
 };
 
 declare type NewUserParams = {
@@ -63,6 +61,8 @@ declare type Account = {
   subtype: string;
   appwriteItemId: string;
   sharableId: string;
+  status?: string;
+  currency?: string;
   transactions: Transaction[];
 };
 
@@ -88,11 +88,15 @@ declare type Transaction = {
 declare type Bank = {
   $id: string;
   accountId: string;
-  bankId: string;
   accessToken: string;
-  fundingSourceUrl: string;
   userId: string;
   sharableId: string;
+  kind: string;
+  provider: string;
+  displayName: string;
+  maskedNumber: string;
+  currency: string;
+  status: string;
 };
 
 declare type AccountTypes =
@@ -372,6 +376,7 @@ declare interface CustomDatePickerProps<T extends FieldValues> {
 
 
 declare interface SubmitTransferProps {
+  idempotencyKey?: string;
   senderBankId: string;
   sharableId: string;
   amount: string;
