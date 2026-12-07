@@ -56,3 +56,22 @@ Rules for contributors:
 4. Put those env vars, plus the Plaid, Dwolla and `TOKEN_ENCRYPTION_KEY` vars, in `.env.local` and in Vercel for both Production and Preview.
 
 The build itself needs no env vars; missing ones only fail at request time.
+
+## Supabase database (replacing Appwrite)
+
+The schema lives in `supabase/migrations/`, applied in file-name order:
+
+1. `20261207000000_core_schema.sql`: profiles, accounts (bank, card, MTN MoMo, Orange Money, savings), cards, a double-entry ledger, transfers, devices, risk events, alerts, compliance cases and an append-only audit log, all with row-level security.
+2. `20261207000100_auth_profile_and_system_accounts.sql`: creates a profile on sign-up and adds the system ledger accounts.
+
+Apply them one of two ways:
+
+- **SQL editor:** in the Supabase dashboard open **SQL Editor > New query**, paste the first file, run it, then do the same with the second.
+- **CLI:** `npx supabase login`, then `npx supabase init` (keep the existing folder), `npx supabase link --project-ref <your project ref>`, and `npx supabase db push`.
+
+Key rules the schema enforces:
+
+- Amounts are `bigint` in minor units (for XAF, 1 = 1 FCFA).
+- Every journal entry must balance to zero; postings, journal entries, risk events and the audit log cannot be edited or deleted.
+- Browsers can only read their own rows and never see provider tokens. All writes go through the server with the service role key.
+- `post_internal_transfer(...)` moves money atomically, with an idempotency key, an ownership check and a no-overdraft check. Only the service role can call it.
