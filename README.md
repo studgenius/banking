@@ -47,3 +47,12 @@ Rules for contributors:
 - Every export of a `"use server"` file is a public endpoint. Read the user from the session (`getLoggedInUser`) and never trust a user or bank ID sent by the browser.
 - Data access without checks lives in `lib/server/` and must not be imported from client components or re-exported from server actions.
 - Existing plain-text access tokens keep working and are read as-is; new links are stored encrypted.
+
+## Setting up Appwrite
+
+1. Create a project at [cloud.appwrite.io](https://cloud.appwrite.io) and note its project ID and endpoint.
+2. Under **Overview > Integrations > API keys**, create a key with the `databases`, `collections`, `attributes`, `indexes`, `documents`, `users` and `sessions` scopes.
+3. Run `APPWRITE_ENDPOINT=... APPWRITE_PROJECT=... APPWRITE_API_KEY=... node scripts/setup-appwrite.mjs`. It creates the database, collections and indexes and prints the env vars.
+4. Put those env vars, plus the Plaid, Dwolla and `TOKEN_ENCRYPTION_KEY` vars, in `.env.local` and in Vercel for both Production and Preview.
+
+The build itself needs no env vars; missing ones only fail at request time.
