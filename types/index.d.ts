@@ -316,7 +316,6 @@ declare interface getUserInfoProps {
 
 declare interface exchangePublicTokenProps {
   publicToken: string;
-  user: User;
 }
 
 declare interface createBankAccountProps {
@@ -371,3 +370,11 @@ declare interface CustomDatePickerProps<T extends FieldValues> {
   maxDate?: Date;
 }
 
+
+declare interface SubmitTransferProps {
+  senderBankId: string;
+  sharableId: string;
+  amount: string;
+  name: string;
+  email: string;
+}

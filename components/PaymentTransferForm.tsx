@@ -7,10 +7,7 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import * as z from "zod";
 
-import { createTransfer } from "@/lib/actions/dwolla.actions";
-import { createTransaction } from "@/lib/actions/transaction.actions";
-import { getBank, getBankByAccountId } from "@/lib/actions/user.actions";
-import { decryptId } from "@/lib/utils";
+import { submitTransfer } from "@/lib/actions/transaction.actions";
 
 import { BankDropdown } from "./BankDropdown";
 import { Button } from "./ui/button";
@@ -102,64 +99,21 @@ const PaymentTransferForm = ({ accounts }: PaymentTransferFormProps) => {
         setIsLoading(true);
 
         try {
-            const receiverAccountId = decryptId(data.sharableId);
-
-            // Fetch banks concurrently
-            const [receiverBank, senderBank] = await Promise.all([
-                getBankByAccountId({ accountId: receiverAccountId }),
-                getBank({ documentId: data.senderBank }),
-            ]);
-
-            // ⭐ ADD VALIDATION HERE
-            //const amountNumber = Number(data.amount);
-
-            // Validate amount format
-            /*if (isNaN(amountNumber) || amountNumber <= 0) {
-                throw new Error("Invalid transfer amount");
-            }
-
-            // Validate balance
-            if (senderBank.currentBalance < amountNumber) {
-                throw new Error("Insufficient balance");
-            }
-            // ⭐ END OF VALIDATION
-
-            const transfer = await createTransfer({
-                sourceFundingSourceUrl: senderBank.fundingSourceUrl,
-                destinationFundingSourceUrl: receiverBank.fundingSourceUrl,
+            const result = await submitTransfer({
+                senderBankId: data.senderBank,
+                sharableId: data.sharableId,
                 amount: data.amount,
+                name: data.name,
+                email: data.email,
             });
 
-            if (!transfer) return;
-
-            await Promise.all([
-                updateBankBalance({
-                    bankId: senderBank.$id,
-                    newBalance: senderBank.currentBalance - amountNumber,
-                }),
-                updateBankBalance({
-                    bankId: receiverBank.$id,
-                    newBalance: receiverBank.currentBalance + amountNumber,
-                }),
-            ]);*/
-
-
-            const transaction = {
-                name: data.name,
-                amount: data.amount,
-                senderId: senderBank.userId,
-                senderBankId: senderBank.$id,
-                receiverId: receiverBank.userId,
-                receiverBankId: receiverBank.$id,
-                email: data.email,
-            };
-
-            const newTransaction = await createTransaction(transaction);
-
-            if (newTransaction) {
-                form.reset();
-                router.push("/");
+            if (!result.ok) {
+                form.setError("root", { message: result.error });
+                return;
             }
+
+            form.reset();
+            router.push("/");
         } catch (error) {
             console.error("Submitting create transfer request failed:", error);
         } finally {
@@ -215,6 +169,12 @@ const PaymentTransferForm = ({ accounts }: PaymentTransferFormProps) => {
                         )}
                     />
                 ))}
+
+                {form.formState.errors.root?.message && (
+                    <p role="alert" className="text-14 py-2 text-red-600">
+                        {form.formState.errors.root.message}
+                    </p>
+                )}
 
                 <div className="payment-transfer_btn-box">
                     <Button type="submit" className="payment-transfer_btn">

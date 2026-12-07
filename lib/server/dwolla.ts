@@ -1,6 +1,4 @@
 
-"use server";
-
 import { Client } from "dwolla-v2";
 
 const getEnvironment = (): "production" | "sandbox" => {
@@ -18,18 +16,26 @@ const getEnvironment = (): "production" | "sandbox" => {
     }
 };
 
-const dwollaClient = new Client({
-    environment: getEnvironment(),
-    key: process.env.DWOLLA_KEY as string,
-    secret: process.env.DWOLLA_SECRET as string,
-});
+// Created on first use, not at import, so `next build` works without Dwolla
+// credentials (for example on preview deploys). Missing config fails at request time.
+let client: Client | null = null;
+function getDwollaClient(): Client {
+    if (!client) {
+        client = new Client({
+            environment: getEnvironment(),
+            key: process.env.DWOLLA_KEY as string,
+            secret: process.env.DWOLLA_SECRET as string,
+        });
+    }
+    return client;
+}
 
 // Create a Dwolla Funding Source using a Plaid Processor Token
 export const createFundingSource = async (
     options: CreateFundingSourceOptions
 ) => {
     try {
-        return await dwollaClient
+        return await getDwollaClient()
             .post(`customers/${options.customerId}/funding-sources`, {
                 name: options.fundingSourceName,
                 plaidToken: options.plaidToken,
@@ -42,7 +48,7 @@ export const createFundingSource = async (
 
 export const createOnDemandAuthorization = async () => {
     try {
-        const onDemandAuthorization = await dwollaClient.post(
+        const onDemandAuthorization = await getDwollaClient().post(
             "on-demand-authorizations"
         );
         const authLink = onDemandAuthorization.body._links;
@@ -56,7 +62,7 @@ export const createDwollaCustomer = async (
     newCustomer: NewDwollaCustomerParams
 ) => {
     try {
-        return await dwollaClient
+        return await getDwollaClient()
             .post("customers", newCustomer)
             .then((res) => res.headers.get("location"));
     } catch (err) {
@@ -84,7 +90,7 @@ export const createTransfer = async ({
                 value: amount,
             },
         };
-        return await dwollaClient
+        return await getDwollaClient()
             .post("transfers", requestBody)
             .then((res) => res.headers.get("location"));
     } catch (err) {

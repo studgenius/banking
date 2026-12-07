@@ -13,22 +13,21 @@ import {
 import { plaidClient } from "../plaid";
 import { parseStringify } from "../utils";
 
-import { getTransactionsByBankId } from "./transaction.actions";
-import { getBanks, getBank } from "./user.actions";
-import { createAdminClient } from "../appwrite";
+import { getBanks, getBank, getTransactionsByBankId } from "../server/data";
+import { getLoggedInUser } from "./user.actions";
 
-const {
-    APPWRITE_DATABASE_ID: DATABASE_ID,
-    APPWRITE_USER_COLLECTION_ID: USER_COLLECTION_ID,
-    APPWRITE_BANK_COLLECTION_ID: BANK_COLLECTION_ID,
-} = process.env;
+// Server actions: callable from the browser with any arguments, so each one
+// checks the signed-in user before returning data.
 
 
 // Get multiple bank accounts
 export const getAccounts = async ({ userId }: getAccountsProps) => {
     try {
+        const user = await getLoggedInUser();
+        if (!user || user.$id !== userId) throw new Error("Not allowed");
+
         // get banks from db
-        const banks = await getBanks({ userId });
+        const banks = await getBanks({ userId: user.$id });
 
         const accounts = await Promise.all(
             banks?.map(async (bank: Bank) => {
@@ -75,8 +74,12 @@ export const getAccounts = async ({ userId }: getAccountsProps) => {
 // Get one bank account
 export const getAccount = async ({ appwriteItemId }: getAccountProps) => {
     try {
-        // get bank from db
+        const user = await getLoggedInUser();
+        if (!user) throw new Error("Not signed in");
+
+        // get bank from db, and only if it belongs to the signed-in user
         const bank = await getBank({ documentId: appwriteItemId });
+        if (!bank || bank.userId !== user.$id) throw new Error("Not allowed");
 
         // get account info from plaid
         const accountsResponse = await plaidClient.accountsGet({
@@ -139,7 +142,7 @@ export const getAccount = async ({ appwriteItemId }: getAccountProps) => {
 };
 
 // Get bank info
-export const getInstitution = async ({
+const getInstitution = async ({
     institutionId,
 }: getInstitutionProps) => {
     try {
@@ -157,7 +160,7 @@ export const getInstitution = async ({
 };
 
 // Get transactions
-export const getTransactions = async ({
+const getTransactions = async ({
     accessToken,
 }: getTransactionsProps) => {
     let hasMore = true;

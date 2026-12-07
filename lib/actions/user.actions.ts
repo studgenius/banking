@@ -1,41 +1,33 @@
 'use server';
 
 import { createAdminClient, createSessionClient } from "../appwrite";
-import { Databases, ID, Query } from "node-appwrite";
+import { ID } from "node-appwrite";
 import { cookies } from "next/headers";
-import { encryptId, extractCustomerIdFromUrl, parseStringify } from "../utils";
-import { Session } from "node:inspector/promises";
+import { extractCustomerIdFromUrl, parseStringify } from "../utils";
 import { CountryCode, ProcessorTokenCreateRequest, ProcessorTokenCreateRequestProcessorEnum, Products } from "plaid";
 
-import { Languages } from "lucide-react";
 import { plaidClient } from "../plaid";
 import { revalidatePath } from "next/cache";
-import { addFundingSource, createDwollaCustomer } from "./dwolla.actions";
+import { addFundingSource, createDwollaCustomer } from "../server/dwolla";
+import { createBankAccount, getUserInfo } from "../server/data";
+import { newShareId } from "../server/crypto";
+
+// Every export in this file is a server action: anyone can call it from the
+// browser with any arguments. Never trust a user ID passed in; read the user
+// from the session instead.
 
 const {
     APPWRITE_DATABASE_ID: DATABASE_ID,
     APPWRITE_USER_COLLECTION_ID: USER_COLLECTION_ID,
-    APPWRITE_BANK_COLLECTION_ID: BANK_COLLECTION_ID,
 } = process.env;
 
-export const getUserInfo = async ({ userId }: getUserInfoProps) => {
-    try {
-        const { database } = await createAdminClient();
-
-        const user = await database.listDocuments({
-            databaseId: DATABASE_ID!,
-            collectionId: USER_COLLECTION_ID!,
-            queries:
-                [
-                    Query.equal('userId', [userId])
-                ],
-        });
-
-        return parseStringify(user.documents[0]);
-    } catch (error) {
-        console.log(error)
-    }
-}
+const SESSION_COOKIE = {
+    path: "/",
+    httpOnly: true,
+    sameSite: "strict" as const,
+    // Only plain http on a local dev server may send the cookie without TLS.
+    secure: process.env.NODE_ENV === "production",
+};
 
 export const signIn = async ({ email, password }: signInProps) => {
     try {
@@ -47,12 +39,7 @@ export const signIn = async ({ email, password }: signInProps) => {
 
         //Store session in cookie
         const cookieStore = await cookies();
-        cookieStore.set("appwrite-session", session.secret, {
-            path: "/",
-            httpOnly: true,
-            sameSite: "strict",
-            secure: false, //to change to true (applying to https) in production false for development 
-        });
+        cookieStore.set("appwrite-session", session.secret, SESSION_COOKIE);
 
         const user = await getUserInfo({ userId: session.userId })
 
@@ -110,12 +97,7 @@ export const signUp = async ({ password, ...userData }: SignUpParams) => {
 
         // 3️⃣ Store session cookie
         const cookieStore = await cookies();
-        cookieStore.set("appwrite-session", session.secret, {
-            path: "/",
-            httpOnly: true,
-            sameSite: "strict",
-            secure: true,
-        });
+        cookieStore.set("appwrite-session", session.secret, SESSION_COOKIE);
 
         return parseStringify(newUser);
     } catch (error) {
@@ -149,8 +131,12 @@ export const logoutAccount = async () => {
     }
 }
 
-export const createLinkToken = async (user: User) => {
+export const createLinkToken = async (_user?: User) => {
     try {
+        // Ignore the argument: the link token is always for the signed-in user.
+        const user = await getLoggedInUser();
+        if (!user) throw new Error("Not signed in");
+
         const tokenParams = {
             user: {
                 client_user_id: user.$id
@@ -168,43 +154,14 @@ export const createLinkToken = async (user: User) => {
     }
 }
 
-export const createBankAccount = async ({
-    userId,
-    bankId,
-    accountId,
-    accessToken,
-    fundingSourceUrl,
-    sharableId,
-}: createBankAccountProps) => {
-
-    try {
-        const { database } = await createAdminClient();
-
-        const bankAccount = await database.createDocument({
-            databaseId: DATABASE_ID!,
-            collectionId: BANK_COLLECTION_ID!,
-            documentId: ID.unique(),
-            data: {
-                userId,
-                bankId,
-                accountId,
-                accessToken,
-                fundingSourceUrl,
-                sharableId,
-            }
-        })
-
-        return parseStringify(bankAccount);
-    } catch (error) {
-
-    }
-}
-
 export const exchangePublicToken = async ({
     publicToken,
-    user,
 }: exchangePublicTokenProps) => {
     try {
+        // The bank is always linked to the signed-in user, never to a user sent by the browser.
+        const user = await getLoggedInUser();
+        if (!user) throw new Error("Not signed in");
+
         // Exchange public token for access token and item ID
         const response = await plaidClient.itemPublicTokenExchange({
             public_token: publicToken,
@@ -247,7 +204,7 @@ export const exchangePublicToken = async ({
             accountId: accountData.account_id,
             accessToken,
             fundingSourceUrl,
-            sharableId: encryptId(accountData.account_id),
+            sharableId: newShareId(),
         });
 
         // Revalidate the path to reflect the changes
@@ -262,64 +219,3 @@ export const exchangePublicToken = async ({
         console.log("An error occured while creating exchanging token:", error);
     }
 }
-
-export const getBanks = async ({ userId }: getBanksProps) => {
-    try {
-        const { database } = await createAdminClient();
-
-        const banks = await database.listDocuments({
-            databaseId: DATABASE_ID!,
-            collectionId: BANK_COLLECTION_ID!,
-            queries:
-                [
-                    Query.equal("userId", [userId])
-                ],
-        });
-
-        return parseStringify(banks.documents);
-    } catch (error) {
-        console.log(error)
-    }
-}
-
-export const getBank = async ({ documentId }: getBankProps) => {
-    try {
-        const { database } = await createAdminClient();
-
-        const bank = await database.listDocuments({
-            databaseId: DATABASE_ID!,
-            collectionId: BANK_COLLECTION_ID!,
-            queries:
-                [
-                    Query.equal('$id', [documentId])
-                ],
-        });
-
-        return parseStringify(bank.documents[0]);
-    } catch (error) {
-        console.log(error)
-    }
-}
-
-export const getBankByAccountId = async ({ accountId }: getBankByAccountIdProps) => {
-    try {
-        const { database } = await createAdminClient();
-
-        const bank = await database.listDocuments({
-            databaseId: DATABASE_ID!,
-            collectionId: BANK_COLLECTION_ID!,
-            queries:
-                [
-                    Query.equal('accountId', [accountId])
-                ],
-        });
-
-        if (bank.total !== 1) return null;
-
-        return parseStringify(bank.documents[0]);
-    } catch (error) {
-        console.log(error)
-    }
-}
-
-

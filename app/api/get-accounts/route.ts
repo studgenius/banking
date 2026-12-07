@@ -1,52 +1,25 @@
 import { NextResponse } from "next/server";
-import { plaidClient } from "@/lib/plaid";
-import { getBanks } from "@/lib/actions/user.actions";
+import { getLoggedInUser } from "@/lib/actions/user.actions";
+import { getAccounts } from "@/lib/actions/bank.actions";
 
-export async function GET(req: Request) {
+// Returns the signed-in user's accounts. The user always comes from the
+// session cookie; a userId in the URL is ignored.
+export async function GET() {
     try {
-        const { searchParams } = new URL(req.url);
-        const userId = searchParams.get("userId");
-
-        if (!userId) {
-            return NextResponse.json({ error: "Missing userId" }, { status: 400 });
+        const user = await getLoggedInUser();
+        if (!user) {
+            return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
         }
 
-        // Get all bank connections for user
-        const banks = await getBanks({ userId });
-
-        const accounts = await Promise.all(
-            banks.map(async (bank: Bank) => {
-                const accountsResponse = await plaidClient.accountsGet({
-                    access_token: bank.accessToken,
-                });
-
-                const acc = accountsResponse.data.accounts[0];
-
-                return {
-                    id: acc.account_id,
-                    name: acc.name,
-                    currentBalance: acc.balances.current!,
-                    availableBalance: acc.balances.available!,
-                    institutionId: accountsResponse.data.item.institution_id!,
-                    mask: acc.mask!,
-                    type: acc.type,
-                    subtype: acc.subtype,
-                    appwriteItemId: bank.$id,
-                    sharableId: bank.sharableId,
-                };
-            })
-        );
-
-        const totalBanks = accounts.length;
-        const totalCurrentBalance = accounts.reduce(
-            (sum, acc) => sum + acc.currentBalance,
-            0
-        );
+        const result = await getAccounts({ userId: user.$id });
+        if (!result) {
+            return NextResponse.json({ error: "Server Error" }, { status: 500 });
+        }
 
         return NextResponse.json({
-            data: accounts,
-            totalBanks,
-            totalCurrentBalance,
+            data: result.data,
+            totalBanks: result.totalBanks,
+            totalCurrentBalance: result.totalCurrentBalance,
         });
     } catch (error) {
         console.error("API Error loading accounts:", error);

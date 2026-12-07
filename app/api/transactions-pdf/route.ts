@@ -49,6 +49,9 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   try {
     const user = await getLoggedInUser();
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
     const accountsRes = await getAccounts({ userId: user.$id });
 
     const allAccounts = await Promise.all(
@@ -160,7 +163,7 @@ export async function GET() {
     });
 
     const page = await browser.newPage();
-    await page.setContent(html, { waitUntil: "networkidle0" });
+    await page.setContent(html, { waitUntil: "load" });
 
     const pdf = await page.pdf({
       format: "A4",

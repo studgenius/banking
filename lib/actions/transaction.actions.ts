@@ -1,68 +1,58 @@
-
 "use server";
 
-import { ID, Query } from "node-appwrite";
-import { createAdminClient } from "../appwrite";
 import { parseStringify } from "../utils";
+import { createTransaction, getBank, getBankBySharableId } from "../server/data";
+import { getLoggedInUser } from "./user.actions";
 
-const {
-    APPWRITE_DATABASE_ID: DATABASE_ID,
-    APPWRITE_TRANSACTION_COLLECTION_ID: TRANSACTION_COLLECTION_ID,
-} = process.env;
-
-export const createTransaction = async (transaction: CreateTransactionProps) => {
+// Server action: callable from the browser, so it trusts nothing but the
+// session. The sender bank must belong to the signed-in user, and the receiver
+// is found from their share ID on the server.
+export const submitTransfer = async ({
+    senderBankId,
+    sharableId,
+    amount,
+    name,
+    email,
+}: SubmitTransferProps): Promise<{ ok: true; transaction: any } | { ok: false; error: string }> => {
     try {
-        const { database } = await createAdminClient();
+        const user = await getLoggedInUser();
+        if (!user) return { ok: false, error: "Please sign in again." };
 
-        const newTransaction = await database.createDocument(
-            DATABASE_ID!,
-            TRANSACTION_COLLECTION_ID!,
-            ID.unique(),
-            {
-                channel: "online",
-                category: "Transfer",
-                ...transaction,
-            }
-        );
-
-
-        return parseStringify(newTransaction);
-    } catch (error) {
-        console.log(error);
-    }
-}
-
-export const getTransactionsByBankId = async ({ bankId }: getTransactionsByBankIdProps) => {
-    try {
-        const { database } = await createAdminClient();
-
-        const senderTransactions = await database.listDocuments(
-            DATABASE_ID!,
-            TRANSACTION_COLLECTION_ID!,
-            [
-                Query.equal("senderBankId", bankId),
-            ]
-        );
-
-        const receiverTransactions = await database.listDocuments(
-            DATABASE_ID!,
-            TRANSACTION_COLLECTION_ID!,
-            [
-                Query.equal("receiverBankId", bankId),
-            ]
-        );
-
-
-        const transactions = {
-            total: senderTransactions.total + receiverTransactions.total,
-            documents: [
-                ...senderTransactions.documents,
-                ...receiverTransactions.documents,
-            ]
+        const amountNumber = Number(amount);
+        if (!Number.isFinite(amountNumber) || amountNumber <= 0) {
+            return { ok: false, error: "Enter an amount greater than zero." };
         }
 
-        return parseStringify(transactions);
+        const [senderBank, receiverBank] = await Promise.all([
+            getBank({ documentId: senderBankId }),
+            getBankBySharableId(sharableId.trim()),
+        ]);
+
+        if (!senderBank || senderBank.userId !== user.$id) {
+            return { ok: false, error: "Choose one of your own accounts to send from." };
+        }
+        if (!receiverBank) {
+            return { ok: false, error: "No account matches that share ID." };
+        }
+        if (receiverBank.$id === senderBank.$id) {
+            return { ok: false, error: "You cannot send money to the same account." };
+        }
+
+        // TODO (Phase 2): move the money through a real rail adapter before
+        // recording the transaction. Today only the record is created.
+        const transaction = await createTransaction({
+            name,
+            amount: String(amountNumber),
+            senderId: senderBank.userId,
+            senderBankId: senderBank.$id,
+            receiverId: receiverBank.userId,
+            receiverBankId: receiverBank.$id,
+            email,
+        });
+
+        return { ok: true, transaction: parseStringify(transaction) };
     } catch (error) {
-        console.log(error);
+        console.error("Transfer failed:", error);
+        return { ok: false, error: "The transfer could not be completed." };
     }
-}
+};
