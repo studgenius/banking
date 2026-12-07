@@ -8,6 +8,7 @@ import { plaidClient } from "../plaid";
 import { parseStringify } from "../utils";
 import { createSessionClient } from "../supabase/server";
 import { createBankAccount, getUserInfo, updateProfile, writeAudit } from "../server/data";
+import { registerDevice } from "../server/devices";
 
 // Every export in this file is a server action: anyone can call it from the
 // browser with any arguments. Never trust a user ID passed in; read the user
@@ -29,6 +30,7 @@ export const signIn = async ({ email, password }: signInProps) => {
             return null;
         }
         await writeAudit({ actorId: data.user.id, action: "auth.sign_in", ...meta });
+        await registerDevice(data.user.id, meta.userAgent, meta.ip);
         return parseStringify(await getUserInfo({ userId: data.user.id }));
     } catch (error) {
         console.error("Sign-in failed:", error);
@@ -63,6 +65,7 @@ export const signUp = async ({ password, ...userData }: SignUpParams): Promise<S
 
         // With email confirmation on (the Supabase default), there is no session yet.
         if (!data.session) return { ok: true, needsEmailConfirmation: true };
+        await registerDevice(data.user.id, meta.userAgent, meta.ip);
 
         return { ok: true, needsEmailConfirmation: false, user: parseStringify(await getUserInfo({ userId: data.user.id })) };
     } catch (error) {

@@ -76,3 +76,10 @@ Key rules the schema enforces:
 
 - **Authentication > URL Configuration:** set **Site URL** to your Vercel domain and add `https://<your-domain>/auth/callback` (and `http://localhost:3000/auth/callback` for local work) to **Redirect URLs**. Sign-up confirmation links land there.
 - Email confirmation is on by default; new users must click the link before they can sign in.
+
+### Two-step sign-in and devices
+
+- Users turn on two-step sign-in (an authenticator app, TOTP) under **Security**. Supabase enables TOTP MFA on every project by default.
+- Once it is on, the proxy sends a signed-in user to `/mfa` until they enter a code.
+- Sending money requires a session that passed two-step sign-in.
+- Each sign-in records the device (a random httpOnly cookie, stored hashed). A new device creates a risk event and an alert. Users can remove devices and sign out all other sessions.

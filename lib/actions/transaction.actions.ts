@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { headers } from "next/headers";
 import { getBank, getBankBySharableId, LedgerError, postInternalTransfer, writeAudit } from "../server/data";
 import { getLoggedInUser } from "./user.actions";
+import { createSessionClient } from "../supabase/server";
 
 const LEDGER_MESSAGES: Record<string, string> = {
     "insufficient funds": "There isn't enough money in this account.",
@@ -25,6 +26,13 @@ export const submitTransfer = async ({
     try {
         const user = await getLoggedInUser();
         if (!user) return { ok: false, error: "Please sign in again." };
+
+        // Sending money needs a session that passed two-step sign-in.
+        const supabase = await createSessionClient();
+        const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+        if (aal?.currentLevel !== "aal2") {
+            return { ok: false, error: "Turn on two-step sign-in in Security before sending money." };
+        }
 
         // XAF has no minor unit: amounts are whole francs.
         const amountMinor = Number(amount);

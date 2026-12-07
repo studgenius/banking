@@ -35,6 +35,17 @@ export async function proxy(request: NextRequest) {
         return NextResponse.redirect(signIn);
     }
 
+    // Users with two-step sign-in must enter their code before seeing the app.
+    if (data.user && !isPublic && !path.startsWith("/mfa")) {
+        const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+        if (aal?.nextLevel === "aal2" && aal.currentLevel !== "aal2") {
+            const mfa = request.nextUrl.clone();
+            mfa.pathname = "/mfa";
+            mfa.search = "";
+            return NextResponse.redirect(mfa);
+        }
+    }
+
     return response;
 }
 
