@@ -37,8 +37,10 @@ const maxDate = new Date(today.getFullYear() - minAge, today.getMonth(), today.g
 const AuthForm = ({ type }: { type: string }) => {
 
     const router = useRouter();
-    const [user, setUser] = useState(null);
+    const [user, setUser] = useState<User | null>(null);
     const [isLoading, setIsLoading] = useState(false);
+    const [notice, setNotice] = useState<string | null>(null);
+    const [formError, setFormError] = useState<string | null>(null);
 
     const formSchema = authFormSchema(type);
 
@@ -50,11 +52,7 @@ const AuthForm = ({ type }: { type: string }) => {
             lastName: "",
             address1: "",
             city: "",
-            apt: "",
-            state: "",
-            postalCode: "",
             dateOfBirth: "",
-            ssn: "",
             email: "",
             password: ''
         },
@@ -64,28 +62,27 @@ const AuthForm = ({ type }: { type: string }) => {
     const onSubmit = async (data: z.infer<typeof formSchema>) => {
         setIsLoading(true);
 
-        try {
-            //sign up with Appwrite & create a plaid link token
+        setFormError(null);
 
+        try {
             if (type === 'sign-up') {
-                const userData = {
+                const result = await signUp({
                     firstName: data.firstName!,
                     lastName: data.lastName!,
-                    address1: data.address1!,
-                    city: data.city!,
-                    apt: data.apt!,
-                    state: data.state!,
-                    postalCode: data.postalCode!,
-                    dateOfBirth: data.dateOfBirth!,
-                    ssn: data.ssn!,
+                    address1: data.address1,
+                    city: data.city,
+                    dateOfBirth: data.dateOfBirth,
                     email: data.email,
-                    password: data.password
+                    password: data.password,
+                });
+
+                if (!result.ok) {
+                    setFormError(result.error);
+                } else if (result.needsEmailConfirmation) {
+                    setNotice(`We sent a confirmation link to ${data.email}. Open it to finish creating your account.`);
+                } else {
+                    setUser(result.user);
                 }
-
-                const newUser = await signUp(userData);
-                console.log("✅ New user created:", newUser);
-
-                setUser(newUser);
             }
 
             if (type === 'sign-in') {
@@ -94,15 +91,14 @@ const AuthForm = ({ type }: { type: string }) => {
                     password: data.password,
                 })
 
-                console.log("🔑 signIn response:", response);
-
                 if (response) {
-                    console.log("🚀 Redirecting to home...");
                     router.push('/');
+                } else {
+                    setFormError("Wrong email or password, or your email isn't confirmed yet.");
                 }
             }
         } catch (error) {
-            console.error("❌ Sign-in failed or returned null");
+            setFormError("Something went wrong. Please try again.");
         } finally {
             setIsLoading(false);
         }
@@ -140,7 +136,9 @@ const AuthForm = ({ type }: { type: string }) => {
                     </h1>
                 </div>
             </header>
-            {user ? (
+            {notice ? (
+                <p role="status" className="text-16 text-gray-700">{notice}</p>
+            ) : user ? (
                 <div className="flex flex-col gap-4">
                     <PlaidLink user={user} variant="primary" />
                 </div>
@@ -164,26 +162,9 @@ const AuthForm = ({ type }: { type: string }) => {
                                         name='address1' label='Address'
                                         placeholder='Enter your address' />
 
-                                    <div className="flex gap-4">
-                                        <CustomInput control={form.control}
-                                            name='apt' label='Apt / Suite / Unit'
-                                            placeholder='Enter number' />
-
-
-                                        <CustomInput control={form.control}
-                                            name='city' label='City'
-                                            placeholder='Enter your city' />
-                                    </div>
-
-                                    <div className="flex gap-4">
-                                        <CustomInput control={form.control}
-                                            name='state' label='State'
-                                            placeholder='ex: NY' />
-
-                                        <CustomInput control={form.control}
-                                            name='postalCode' label='Postal Code'
-                                            placeholder='ex: 11101' />
-                                    </div>
+                                    <CustomInput control={form.control}
+                                        name='city' label='City'
+                                        placeholder='ex: Douala' />
 
                                     <div className="flex gap-4">
                                         <CustomDatePicker control={form.control}
@@ -191,9 +172,6 @@ const AuthForm = ({ type }: { type: string }) => {
                                             placeholder="yyyy-mm-dd"
                                             maxDate={maxDate}
                                         />
-                                        <CustomInput control={form.control}
-                                            name='ssn' label='SSN'
-                                            placeholder='ex: 1234' />
                                     </div>
                                 </>
                             )}
@@ -204,6 +182,9 @@ const AuthForm = ({ type }: { type: string }) => {
                             <CustomInput control={form.control}
                                 name='password' label='Password'
                                 placeholder='Enter your password' />
+                            {formError && (
+                                <p role="alert" className="text-14 text-red-600">{formError}</p>
+                            )}
                             <div className="flex flex-col gap-4">
                                 <Button type="submit" disabled={isLoading}
                                     className="form-btn">
