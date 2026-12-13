@@ -2,7 +2,7 @@
 
 import { headers } from "next/headers";
 import { createAdminClient, createSessionClient } from "../supabase/server";
-import { writeAudit } from "../server/data";
+import { getHeldTransfers, writeAudit } from "../server/data";
 
 // Server actions for two-step sign-in (TOTP authenticator apps), devices and
 // security alerts. Each one reads the user from the session.
@@ -24,13 +24,14 @@ export type SecurityOverview = {
     factors: { id: string; friendlyName: string | null; createdAt: string }[];
     devices: { id: string; label: string | null; lastSeenAt: string; firstSeenAt: string; revoked: boolean; trusted: boolean }[];
     alerts: { id: string; title: string; body: string; createdAt: string; read: boolean }[];
+    heldTransfers: { id: string; amount: number; note: string | null; reason: string | null; createdAt: string }[];
 };
 
 export async function getSecurityOverview(): Promise<SecurityOverview | null> {
     const { supabase, user } = await sessionUser();
     if (!user) return null;
 
-    const [{ data: factors }, { data: aal }, devices, alerts] = await Promise.all([
+    const [{ data: factors }, { data: aal }, devices, alerts, held] = await Promise.all([
         supabase.auth.mfa.listFactors(),
         supabase.auth.mfa.getAuthenticatorAssuranceLevel(),
         createAdminClient()
@@ -44,6 +45,7 @@ export async function getSecurityOverview(): Promise<SecurityOverview | null> {
             .eq("user_id", user.id)
             .order("created_at", { ascending: false })
             .limit(20),
+        getHeldTransfers(user.id),
     ]);
 
     const totp = (factors?.totp ?? []).filter((f) => f.status === "verified");
@@ -60,6 +62,13 @@ export async function getSecurityOverview(): Promise<SecurityOverview | null> {
             trusted: d.trusted,
         })),
         alerts: (alerts.data ?? []).map((a) => ({ id: a.id, title: a.title, body: a.body, createdAt: a.created_at, read: !!a.read_at })),
+        heldTransfers: held.map((t) => ({
+            id: t.id,
+            amount: Number(t.amount_minor),
+            note: t.note,
+            reason: t.hold_reason,
+            createdAt: t.created_at,
+        })),
     };
 }
 

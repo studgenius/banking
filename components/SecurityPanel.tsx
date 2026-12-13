@@ -11,7 +11,8 @@ import {
     startTotpEnrollment,
     type SecurityOverview,
 } from "@/lib/actions/security.actions";
-import { formatDateTime } from "@/lib/utils";
+import { cancelHeldTransfer, confirmHeldTransfer } from "@/lib/actions/transaction.actions";
+import { formatAmount, formatDateTime } from "@/lib/utils";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 
@@ -28,6 +29,7 @@ const SecurityPanel = ({ overview }: { overview: SecurityOverview }) => {
     const [code, setCode] = useState("");
     const [message, setMessage] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
+    const [heldCodes, setHeldCodes] = useState<Record<string, string>>({});
 
     const run = async (fn: () => Promise<{ ok: boolean; error?: string }>, success: string) => {
         setBusy(true);
@@ -62,6 +64,35 @@ const SecurityPanel = ({ overview }: { overview: SecurityOverview }) => {
     return (
         <div className="flex flex-col pt-5">
             {message && <p role="status" className="text-14 pb-2 text-gray-700">{message}</p>}
+
+            {overview.heldTransfers.length > 0 && (
+                <Section title="Transfers waiting for you">
+                    <p className="text-14 text-gray-600">
+                        We paused these transfers because something looked unusual. No money has left your account yet.
+                        Confirm with a code from your authenticator app, or cancel.
+                    </p>
+                    {overview.heldTransfers.map((t) => (
+                        <div key={t.id} className="flex flex-col gap-2 rounded-lg border border-gray-200 p-4">
+                            <p className="text-16 font-semibold">{formatAmount(t.amount)}{t.note ? ` · ${t.note}` : ""}</p>
+                            <p className="text-14 text-gray-600">Why: {t.reason}</p>
+                            <p className="text-12 text-gray-500">{formatDateTime(new Date(t.createdAt)).dateTime}</p>
+                            <div className="flex flex-wrap gap-3">
+                                <Input inputMode="numeric" maxLength={6} placeholder="123456" value={heldCodes[t.id] ?? ""}
+                                    onChange={(e) => setHeldCodes({ ...heldCodes, [t.id]: e.target.value.replace(/\D/g, "") })}
+                                    className="input-class max-w-[160px]" aria-label="Authentication code" />
+                                <Button disabled={busy}
+                                    onClick={() => run(() => confirmHeldTransfer({ transferId: t.id, code: heldCodes[t.id] ?? "" }), "Transfer sent.")}>
+                                    Confirm and send
+                                </Button>
+                                <Button variant="outline" disabled={busy}
+                                    onClick={() => run(() => cancelHeldTransfer({ transferId: t.id }), "Transfer cancelled.")}>
+                                    Cancel
+                                </Button>
+                            </div>
+                        </div>
+                    ))}
+                </Section>
+            )}
 
             <Section title="Two-step sign-in">
                 {overview.mfaEnabled ? (

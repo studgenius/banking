@@ -117,6 +117,10 @@ const PaymentTransferForm = ({ accounts }: PaymentTransferFormProps) => {
 
             idempotencyKey.current = crypto.randomUUID();
             form.reset();
+            if (result.status === "held") {
+                router.push("/security?held=1");
+                return;
+            }
             router.push("/");
         } catch (error) {
             console.error("Submitting create transfer request failed:", error);

@@ -101,6 +101,7 @@ declare type Bank = {
   maskedNumber: string;
   currency: string;
   status: string;
+  frozenReason?: string | null;
 };
 
 declare type AccountTypes =
