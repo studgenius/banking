@@ -22,6 +22,10 @@ declare type SignUpResult =
   | { ok: true; needsEmailConfirmation: false; user: User }
   | { ok: false; error: string };
 
+declare type SignInResult = { ok: true; user: User } | { ok: false; error: string };
+
+declare type DemoPersonaSummary = { id: string; name: string; email: string; city: string };
+
 declare type LoginUser = {
   email: string;
   password: string;

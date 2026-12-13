@@ -5,6 +5,7 @@ import { headers } from "next/headers";
 import { getBank, getBankBySharableId, LedgerError, postInternalTransfer, writeAudit } from "../server/data";
 import { getLoggedInUser } from "./user.actions";
 import { createSessionClient } from "../supabase/server";
+import { demoAccountsEnabled } from "../server/demo";
 
 const LEDGER_MESSAGES: Record<string, string> = {
     "insufficient funds": "There isn't enough money in this account.",
@@ -30,7 +31,10 @@ export const submitTransfer = async ({
         // Sending money needs a session that passed two-step sign-in.
         const supabase = await createSessionClient();
         const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-        if (aal?.currentLevel !== "aal2") {
+        // Demo users on sandbox previews may skip it, so testers can try transfers.
+        const { data: authData } = await supabase.auth.getUser();
+        const isSandboxDemo = demoAccountsEnabled() && authData.user?.app_metadata?.demo === true;
+        if (aal?.currentLevel !== "aal2" && !isSandboxDemo) {
             return { ok: false, error: "Turn on two-step sign-in in Security before sending money." };
         }
 

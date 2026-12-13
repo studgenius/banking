@@ -9,6 +9,7 @@ import { parseStringify } from "../utils";
 import { createSessionClient } from "../supabase/server";
 import { createBankAccount, getUserInfo, updateProfile, writeAudit } from "../server/data";
 import { registerDevice } from "../server/devices";
+import { DEMO_PERSONAS, DEMO_PASSWORD, demoAccountsEnabled, demoEmail, ensureDemoPersona, isDemoEmail } from "../server/demo";
 
 // Every export in this file is a server action: anyone can call it from the
 // browser with any arguments. Never trust a user ID passed in; read the user
@@ -20,27 +21,80 @@ async function requestMeta() {
     return { ip, userAgent: h.get("user-agent"), origin: h.get("origin") ?? `https://${h.get("host")}` };
 }
 
-export const signIn = async ({ email, password }: signInProps) => {
+// Turns a Supabase or database error into a message that says what to fix.
+function signInErrorMessage(error: unknown): string {
+    const message = error instanceof Error ? error.message : String(error ?? "");
+    if (/is not set/.test(message)) {
+        return "The app is missing its Supabase settings. Check the environment variables and redeploy.";
+    }
+    if (/invalid api key|jwt|apikey/i.test(message)) {
+        return "The Supabase keys don't match the Supabase project. Check the environment variables and redeploy.";
+    }
+    if (/permission denied|42501|relation .* does not exist|schema cache/i.test(message)) {
+        return "The database isn't set up yet. Run the SQL files in supabase/migrations on the Supabase project.";
+    }
+    if (/fetch failed|ENOTFOUND|ECONNREFUSED/i.test(message)) {
+        return "The app can't reach Supabase. Check NEXT_PUBLIC_SUPABASE_URL.";
+    }
+    return "Sign-in failed. Please try again.";
+}
+
+async function finishSignIn(userId: string, meta: Awaited<ReturnType<typeof requestMeta>>, action: string): Promise<SignInResult> {
+    await writeAudit({ actorId: userId, action, ...meta });
+    await registerDevice(userId, meta.userAgent, meta.ip);
+    const user = await getUserInfo({ userId });
+    if (!user) return { ok: false, error: "Your profile could not be loaded. Please try again." };
+    return { ok: true, user: parseStringify(user) };
+}
+
+export const signIn = async ({ email, password }: signInProps): Promise<SignInResult> => {
     const meta = await requestMeta();
+    if (isDemoEmail(email) && !demoAccountsEnabled()) {
+        return { ok: false, error: "Demo accounts only work on sandbox previews." };
+    }
     try {
         const supabase = await createSessionClient();
         const { data, error } = await supabase.auth.signInWithPassword({ email, password });
         if (error || !data.user) {
-            await writeAudit({ action: "auth.sign_in_failed", metadata: { email }, ...meta });
-            return null;
+            await writeAudit({ action: "auth.sign_in_failed", metadata: { email, code: error?.code ?? null }, ...meta });
+            if (error?.code === "email_not_confirmed") {
+                return { ok: false, error: "Confirm your email first: open the link we sent you, then sign in." };
+            }
+            if (error?.code === "invalid_credentials" || error?.status === 400) {
+                return { ok: false, error: "Wrong email or password." };
+            }
+            return { ok: false, error: signInErrorMessage(error) };
         }
-        await writeAudit({ actorId: data.user.id, action: "auth.sign_in", ...meta });
-        await registerDevice(data.user.id, meta.userAgent, meta.ip);
-        return parseStringify(await getUserInfo({ userId: data.user.id }));
+        return await finishSignIn(data.user.id, meta, "auth.sign_in");
     } catch (error) {
         console.error("Sign-in failed:", error);
-        return null;
+        return { ok: false, error: signInErrorMessage(error) };
+    }
+};
+
+// Sandbox previews only: creates the demo user and balances if needed, then
+// signs in as that user.
+export const signInAsDemo = async ({ personaId }: { personaId: string }): Promise<SignInResult> => {
+    if (!demoAccountsEnabled()) return { ok: false, error: "Demo accounts only work on sandbox previews." };
+    const persona = DEMO_PERSONAS.find((p) => p.id === personaId);
+    if (!persona) return { ok: false, error: "Unknown demo account." };
+    const meta = await requestMeta();
+    try {
+        await ensureDemoPersona(persona);
+        const supabase = await createSessionClient();
+        const { data, error } = await supabase.auth.signInWithPassword({ email: demoEmail(persona), password: DEMO_PASSWORD });
+        if (error || !data.user) return { ok: false, error: signInErrorMessage(error) };
+        return await finishSignIn(data.user.id, meta, "auth.sign_in_demo");
+    } catch (error) {
+        console.error("Demo sign-in failed:", error);
+        return { ok: false, error: signInErrorMessage(error) };
     }
 };
 
 export const signUp = async ({ password, ...userData }: SignUpParams): Promise<SignUpResult> => {
     const { email, firstName, lastName } = userData;
     const meta = await requestMeta();
+    if (isDemoEmail(email)) return { ok: false, error: "This email address is reserved for demo accounts." };
     try {
         const supabase = await createSessionClient();
         const { data, error } = await supabase.auth.signUp({

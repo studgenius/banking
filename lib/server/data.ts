@@ -42,12 +42,34 @@ function fail(context: string, error: { message: string } | null): never {
 
 export async function getUserInfo({ userId }: getUserInfoProps): Promise<User | null> {
     const db = createAdminClient();
-    const [{ data: profile, error }, { data: authUser }] = await Promise.all([
+    const [{ data: initialProfile, error }, { data: authUser }] = await Promise.all([
         db.from("profiles").select("*").eq("id", userId).maybeSingle(),
         db.auth.admin.getUserById(userId),
     ]);
     if (error) fail("getUserInfo", error);
-    if (!profile) return null;
+    let profile = initialProfile;
+    if (!profile) {
+        // Accounts created before the schema existed have no profile row.
+        // Create it from the sign-up details so they can still sign in.
+        const user = authUser?.user;
+        if (!user) return null;
+        const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
+        const { data: created, error: insertError } = await db
+            .from("profiles")
+            .upsert(
+                {
+                    id: user.id,
+                    first_name: typeof meta.first_name === "string" ? meta.first_name : "",
+                    last_name: typeof meta.last_name === "string" ? meta.last_name : "",
+                    preferred_language: meta.preferred_language === "en" ? "en" : "fr",
+                },
+                { onConflict: "id" },
+            )
+            .select("*")
+            .single();
+        if (insertError) fail("getUserInfo (create profile)", insertError);
+        profile = created;
+    }
     return {
         $id: profile.id,
         userId: profile.id,

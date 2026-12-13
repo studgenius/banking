@@ -34,7 +34,7 @@ const today = new Date();
 const minAge = 18;
 const maxDate = new Date(today.getFullYear() - minAge, today.getMonth(), today.getDate()); // user must be at least 18
 
-const AuthForm = ({ type }: { type: string }) => {
+const AuthForm = ({ type, children }: { type: string; children?: React.ReactNode }) => {
 
     const router = useRouter();
     const [user, setUser] = useState<User | null>(null);
@@ -91,10 +91,10 @@ const AuthForm = ({ type }: { type: string }) => {
                     password: data.password,
                 })
 
-                if (response) {
+                if (response.ok) {
                     router.push('/');
                 } else {
-                    setFormError("Wrong email or password, or your email isn't confirmed yet.");
+                    setFormError(response.error);
                 }
             }
         } catch (error) {
@@ -215,6 +215,7 @@ const AuthForm = ({ type }: { type: string }) => {
                         </Link>
                     </footer>
 
+                    {children}
                 </>
             )}
         </section>

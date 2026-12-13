@@ -44,7 +44,8 @@ Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/bui
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Yes | The `sb_publishable_…` key. `NEXT_PUBLIC_SUPABASE_ANON_KEY` is accepted too. |
 | `SUPABASE_SECRET_KEY` | Yes | The `sb_secret_…` key, server only. `SUPABASE_SERVICE_ROLE_KEY` is accepted too. Never prefix it with `NEXT_PUBLIC_`. |
 | `PLAID_CLIENT_ID`, `PLAID_SECRET` | For linking demo banks | Plaid sandbox credentials. |
-| `SANDBOX_MODE` | No | `true` shows an "Add test funds" button on My Banks, so transfers can be tried. Never set it in a real deployment. |
+| `SANDBOX_MODE` | No | `true` shows an "Add test funds" button on My Banks and, on non-production deployments, demo accounts on the sign-in page. Set it for the **Preview** environment in Vercel only. |
+| `DEMO_EMAIL_DOMAIN` | No | Domain of the demo users' emails. Default `demo.bissobesse.test`. |
 | `TOKEN_ENCRYPTION_KEY` | Yes in production | 32 random bytes, base64. Encrypts provider access tokens at rest (AES-256-GCM). Generate with `openssl rand -base64 32`. Keep it out of the database and back it up: losing it means relinking banks. |
 
 Rules for contributors:
@@ -59,10 +60,12 @@ The schema lives in `supabase/migrations/`, applied in file-name order:
 
 1. `20261207000000_core_schema.sql`: profiles, accounts (bank, card, MTN MoMo, Orange Money, savings), cards, a double-entry ledger, transfers, devices, risk events, alerts, compliance cases and an append-only audit log, all with row-level security.
 2. `20261207000100_auth_profile_and_system_accounts.sql`: creates a profile on sign-up and adds the system ledger accounts.
+3. `20261207000200_deposits.sql`: `post_deposit(...)`, which credits an account from a system account (sandbox test funds, demo balances).
+4. `20261213000000_data_api_grants.sql`: explicit table grants. Supabase projects created after 30 May 2026 no longer grant new tables to the API roles, so without this file every query fails with "permission denied" and nobody can sign in. It also creates missing profiles for users who signed up before the schema existed. Safe to run more than once.
 
 Apply them one of two ways:
 
-- **SQL editor:** in the Supabase dashboard open **SQL Editor > New query**, paste the first file, run it, then do the same with the second.
+- **SQL editor:** in the Supabase dashboard open **SQL Editor > New query**, paste the first file, run it, then do the same with each following file, in order. Files 1 to 3 fail if run twice ("already exists"); if that happens, that file is already applied, so move on to the next.
 - **CLI:** `npx supabase login`, then `npx supabase init` (keep the existing folder), `npx supabase link --project-ref <your project ref>`, and `npx supabase db push`.
 
 Key rules the schema enforces:
@@ -83,3 +86,17 @@ Key rules the schema enforces:
 - Once it is on, the proxy sends a signed-in user to `/mfa` until they enter a code.
 - Sending money requires a session that passed two-step sign-in.
 - Each sign-in records the device (a random httpOnly cookie, stored hashed). A new device creates a risk event and an alert. Users can remove devices and sign out all other sessions.
+
+## Demo accounts (sandbox previews only)
+
+When `SANDBOX_MODE=true` **and** the deployment is not Vercel production (`VERCEL_ENV` is not `production`), the sign-in page lists demo users. One click creates the user if needed (email already confirmed), opens its accounts with opening balances in FCFA, and signs in. Balances are seeded once per account, so clicking again does not add more money.
+
+| User | Email | Accounts and opening balances |
+| --- | --- | --- |
+| Amina Ngono (Yaoundé) | `amina@demo.bissobesse.test` | Compte courant 750 000 FCFA, MTN MoMo 85 000 FCFA |
+| Paul Mbarga (Douala) | `paul@demo.bissobesse.test` | Compte courant 1 200 000 FCFA, Épargne 2 500 000 FCFA |
+| Fatou Bello (Garoua) | `fatou@demo.bissobesse.test` | Orange Money 45 000 FCFA |
+
+Password for all of them: `Sandbox-Demo-2026!` (once a demo user exists, the normal sign-in form works too). Demo users may send money without two-step sign-in, on sandbox previews only, so transfers between them can be tried right away.
+
+Guards: outside sandbox previews the demo buttons are hidden, `signInAsDemo` refuses, and sign-in with a demo email is refused even if the users exist in the database. Sign-up with a demo email is always refused. The money is ledger entries against the `float:partner_bank` system account, not real money.
