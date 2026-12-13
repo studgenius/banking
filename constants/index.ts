@@ -20,6 +20,11 @@ export const sidebarLinks = [
     label: "Transfer Funds",
   },
   {
+    imgURL: "/icons/deposit.svg",
+    route: "/mobile-money",
+    label: "Mobile Money",
+  },
+  {
     imgURL: "/icons/monitor.svg",
     route: "/security",
     label: "Security",

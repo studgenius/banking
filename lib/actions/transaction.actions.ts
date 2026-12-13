@@ -20,6 +20,8 @@ import { assessTransfer, recordRiskEvent } from "../server/risk";
 import { getLoggedInUser } from "./user.actions";
 import { createSessionClient } from "../supabase/server";
 import { demoAccountsEnabled } from "../server/demo";
+import { verifyFreshCode } from "../server/step-up";
+import { recordPaymentMessage } from "../server/rails";
 
 const LEDGER_MESSAGES: Record<string, string> = {
     "insufficient funds": "There isn't enough money in this account.",
@@ -34,25 +36,6 @@ const fcfa = (n: number) => `${Math.round(n).toLocaleString("fr-FR")} FCFA`;
 async function requestMeta() {
     const h = await headers();
     return { ip: h.get("x-forwarded-for")?.split(",")[0]?.trim() || null, userAgent: h.get("user-agent") };
-}
-
-/** True for sandbox demo users, who may skip two-step codes on previews. */
-async function isSandboxDemoUser() {
-    if (!demoAccountsEnabled()) return false;
-    const supabase = await createSessionClient();
-    const { data } = await supabase.auth.getUser();
-    return data.user?.app_metadata?.demo === true;
-}
-
-/** Checks a fresh code from the user's authenticator app. */
-async function verifyFreshCode(code: string): Promise<boolean> {
-    if (await isSandboxDemoUser()) return true;
-    const supabase = await createSessionClient();
-    const { data: factors } = await supabase.auth.mfa.listFactors();
-    const factor = (factors?.totp ?? []).find((f) => f.status === "verified");
-    if (!factor) return false;
-    const { error } = await supabase.auth.mfa.challengeAndVerify({ factorId: factor.id, code: (code ?? "").trim() });
-    return !error;
 }
 
 // Server action: callable from the browser, so it trusts nothing but the
@@ -171,6 +154,7 @@ export const submitTransfer = async ({
             recipientEmail: email || undefined,
         });
         await recordRiskEvent({ userId: user.$id, accountId: senderBank.$id, transferId, result: risk });
+        await recordPaymentMessage(transferId);
 
         await writeAudit({
             actorId: user.$id,
@@ -201,6 +185,7 @@ export const confirmHeldTransfer = async ({ transferId, code }: { transferId: st
             return { ok: false as const, error: "That code didn't match. Try the newest code in your app." };
         }
         await releaseHeldTransfer(transferId, user.$id);
+        await recordPaymentMessage(transferId);
         await writeAudit({ actorId: user.$id, action: "transfer.release", targetType: "transfer", targetId: transferId, ...(await requestMeta()) });
         return { ok: true as const };
     } catch (error) {

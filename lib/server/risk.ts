@@ -28,7 +28,10 @@ async function currentDevice(userId: string) {
 export async function assessTransfer(args: {
     userId: string;
     fromAccountId: string;
-    toAccountId: string;
+    /** The receiving account in this platform, or null for a payout to a wallet. */
+    toAccountId: string | null;
+    /** The wallet number for a payout, used to tell if the recipient is new. */
+    counterparty?: string;
     amount: number;
     balance: number;
 }): Promise<RiskResult> {
@@ -45,8 +48,11 @@ export async function assessTransfer(args: {
             .in("status", ["completed", "held", "pending"]).gte("created_at", windowStart),
         db.from("transfers").select("amount_minor").eq("from_account_id", args.fromAccountId)
             .eq("status", "completed").gte("created_at", monthStart),
-        db.from("transfers").select("id", { count: "exact", head: true }).eq("from_account_id", args.fromAccountId)
-            .eq("to_account_id", args.toAccountId).eq("status", "completed"),
+        args.toAccountId
+            ? db.from("transfers").select("id", { count: "exact", head: true }).eq("from_account_id", args.fromAccountId)
+                .eq("to_account_id", args.toAccountId).eq("status", "completed")
+            : db.from("rail_operations").select("id", { count: "exact", head: true }).eq("account_id", args.fromAccountId)
+                .eq("direction", "payout").eq("counterparty", args.counterparty ?? "").eq("status", "succeeded"),
         db.from("transfers").select("from_account_id").eq("to_account_id", args.fromAccountId)
             .eq("status", "completed").not("from_account_id", "is", null).gte("created_at", dayStart),
         db.from("audit_log").select("id", { count: "exact", head: true }).eq("actor_id", args.userId)
