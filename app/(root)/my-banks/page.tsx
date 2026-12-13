@@ -5,6 +5,7 @@ import { getLoggedInUser } from '@/lib/actions/user.actions';
 import React from 'react'
 import SandboxFundsButton from '@/components/SandboxFundsButton';
 import AccountFreezeControl from '@/components/AccountFreezeControl';
+import OpenAccountButton from '@/components/OpenAccountButton';
 
 const MyBanks = async () => {
     const loggedIn = await getLoggedInUser();
@@ -24,6 +25,10 @@ const MyBanks = async () => {
     const accounts = await getAccounts({
         userId: loggedIn.$id
     })
+    const owned: Account[] = accounts?.data ?? [];
+    const canOpen = accounts
+        ? (["bank", "savings"] as const).filter((kind) => !owned.some((a) => a.institutionId === "bissobesse" && a.kind === kind))
+        : [];
 
     return (
         <section className='flex'>
@@ -35,8 +40,14 @@ const MyBanks = async () => {
 
                 <div className="space-y-4">
                     <h2 className="header-2">
-                        Your cards
+                        Your accounts
                     </h2>
+                    {accounts && owned.length === 0 && (
+                        <p className="text-14 text-gray-600">You don&apos;t have an account yet.</p>
+                    )}
+                    {!accounts && (
+                        <p className="text-14 text-red-600">Your accounts could not be loaded. Please refresh the page.</p>
+                    )}
                     <div className="flex flex-wrap gap-6">
                         {accounts && accounts.data.map((a: Account) => (
                             <div key={a.id} className="flex flex-col gap-2">
@@ -49,6 +60,11 @@ const MyBanks = async () => {
                             </div>
                         ))}
                     </div>
+                    {canOpen.length > 0 && (
+                        <div className="flex flex-wrap gap-4 pt-4">
+                            {canOpen.map((kind) => <OpenAccountButton key={kind} kind={kind} primary={owned.length === 0 && kind === "bank"} />)}
+                        </div>
+                    )}
                 </div>
             </div>
         </section>

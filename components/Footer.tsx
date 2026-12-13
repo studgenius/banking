@@ -1,3 +1,5 @@
+'use client'
+
 import { logoutAccount } from '@/lib/actions/user.actions'
 import Image from 'next/image'
 import { useRouter } from 'next/navigation'
@@ -10,7 +12,10 @@ const Footer = ({ user, type = 'desktop' }: FooterProps) => {
     const handleLogOut = async () => {
         const loggedOut = await logoutAccount();
 
-        if (loggedOut) router.push('/sign-in')
+        if (loggedOut) {
+            router.push('/sign-in')
+            router.refresh()
+        }
     }
 
     return (
@@ -30,12 +35,12 @@ const Footer = ({ user, type = 'desktop' }: FooterProps) => {
                 </p>
             </div>
 
-            <div className="footer_image" onClick={handleLogOut}>
+            <button type="button" className="footer_image" onClick={handleLogOut} aria-label="Sign out" title="Sign out">
                 <Image
-                    src="icons/logout.svg"
-                    fill alt="jsm"
+                    src="/icons/logout.svg"
+                    fill alt=""
                 />
-            </div>
+            </button>
         </footer>
     )
 }

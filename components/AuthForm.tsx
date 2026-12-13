@@ -26,7 +26,6 @@ import { useRouter } from "next/navigation"
 
 import { signIn } from "@/lib/actions/user.actions"
 import { signUp } from "@/lib/actions/user.actions"
-import PlaidLink from "./PlaidLink"
 import CustomDatePicker from "./CustomDatePicker"
 
 
@@ -37,7 +36,6 @@ const maxDate = new Date(today.getFullYear() - minAge, today.getMonth(), today.g
 const AuthForm = ({ type, children }: { type: string; children?: React.ReactNode }) => {
 
     const router = useRouter();
-    const [user, setUser] = useState<User | null>(null);
     const [isLoading, setIsLoading] = useState(false);
     const [notice, setNotice] = useState<string | null>(null);
     const [formError, setFormError] = useState<string | null>(null);
@@ -81,7 +79,7 @@ const AuthForm = ({ type, children }: { type: string; children?: React.ReactNode
                 } else if (result.needsEmailConfirmation) {
                     setNotice(`We sent a confirmation link to ${data.email}. Open it to finish creating your account.`);
                 } else {
-                    setUser(result.user);
+                    router.push('/');
                 }
             }
 
@@ -121,27 +119,15 @@ const AuthForm = ({ type, children }: { type: string; children?: React.ReactNode
                 </Link>
                 <div className="flex flex-col gap-1 md:gap-3">
                     <h1 className="text-24 lg:text-36 font-semibold text-gray-900">
-                        {user
-                            ? "Link Account"
-                            : type === "sign-in"
-                                ? "Sign In"
-                                : "Sign Up"
-                        }
+                        {type === "sign-in" ? "Sign In" : "Sign Up"}
                         <p className="text-16 font-normal text-gray-600">
-                            {user
-                                ? "Link your account to get started"
-                                : "Please enter your details"
-                            }
+                            Please enter your details
                         </p>
                     </h1>
                 </div>
             </header>
             {notice ? (
                 <p role="status" className="text-16 text-gray-700">{notice}</p>
-            ) : user ? (
-                <div className="flex flex-col gap-4">
-                    <PlaidLink user={user} variant="primary" />
-                </div>
             ) : (
                 <>
                     <Form {...form}>
