@@ -61,9 +61,6 @@ const TransactionsTable = ({ transactions }: TransactionTableProps) => {
             </TableHeader>
             <TableBody className="text-10">
                 {transactions.map((t: Transaction) => {
-                    // ⬇️ Add this here
-                    console.log("Transaction category:", t.category);
-                    console.log("Full transaction object:", t);
                     const status = getTransactionStatus(new Date(t.date))
                     const amount = formatAmount(t.amount)
 

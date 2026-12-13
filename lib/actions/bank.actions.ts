@@ -1,8 +1,9 @@
 "use server";
 
 import { randomUUID } from "node:crypto";
+import { revalidatePath } from "next/cache";
 import { parseStringify } from "../utils";
-import { getBalances, getBank, getBanks, getTransactionsByBankId, postDeposit, writeAudit } from "../server/data";
+import { createBankAccount, getBalances, getBank, getBanks, getTransactionsByBankId, postDeposit, writeAudit } from "../server/data";
 import { getLoggedInUser } from "./user.actions";
 
 // Server actions: callable from the browser with any arguments, so each one
@@ -40,6 +41,7 @@ function toAccount(bank: Bank, balance: number): Account {
         appwriteItemId: bank.$id, // kept for the existing UI: the account's ID
         sharableId: bank.sharableId,
         status: bank.status,
+        kind: bank.kind,
         currency: bank.currency,
         transactions: [],
     };
@@ -126,5 +128,45 @@ export const addSandboxFunds = async ({ accountId, amount }: { accountId: string
     } catch (error) {
         console.error("Sandbox deposit failed:", error);
         return { ok: false as const, error: "Could not add test funds." };
+    }
+};
+
+// Accounts a customer can open themselves. They live in our XAF ledger; the
+// partner bank and mobile money rails attach to them later.
+const OPENABLE_ACCOUNTS = {
+    bank: "Current account",
+    savings: "Savings account",
+} as const;
+export type OpenableAccountKind = keyof typeof OPENABLE_ACCOUNTS;
+
+// Opens a current or savings account for the signed-in user, at most one of each.
+export const openAccount = async ({ kind }: { kind: OpenableAccountKind }) => {
+    try {
+        const user = await getLoggedInUser();
+        if (!user) return { ok: false as const, error: "Please sign in again." };
+
+        if (!Object.prototype.hasOwnProperty.call(OPENABLE_ACCOUNTS, kind)) {
+            return { ok: false as const, error: "Choose a current or savings account." };
+        }
+
+        const existing = await getBanks({ userId: user.$id });
+        if (existing.some((b) => b.provider === "bissobesse" && b.kind === kind)) {
+            return { ok: false as const, error: `You already have a ${OPENABLE_ACCOUNTS[kind].toLowerCase()}.` };
+        }
+
+        const bank = await createBankAccount({
+            userId: user.$id,
+            kind,
+            provider: "bissobesse",
+            displayName: OPENABLE_ACCOUNTS[kind],
+            externalRef: `bissobesse:${user.$id}:${kind}`,
+        });
+        await writeAudit({ actorId: user.$id, action: "account.open", targetType: "financial_account", targetId: bank.$id, metadata: { kind } });
+
+        revalidatePath("/", "layout");
+        return { ok: true as const, accountId: bank.$id };
+    } catch (error) {
+        console.error("Opening an account failed:", error);
+        return { ok: false as const, error: "Could not open the account. Please try again." };
     }
 };

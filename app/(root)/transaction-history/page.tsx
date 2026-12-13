@@ -4,8 +4,11 @@ import { getLoggedInUser } from '@/lib/actions/user.actions';
 import { getAccounts, getAccount } from '@/lib/actions/bank.actions';
 import { formatAmount } from '@/lib/utils';
 import TransactionsTable from '@/components/TransactionsTable';
+import OpenAccountButton from '@/components/OpenAccountButton';
+import Link from 'next/link';
 
-const TransactionHistory = async () => {
+const TransactionHistory = async ({ searchParams }: SearchParamProps) => {
+    const { id } = await searchParams;
 
     const loggedIn = await getLoggedInUser();
 
@@ -23,13 +26,22 @@ const TransactionHistory = async () => {
     }
     const accounts = await getAccounts({ userId: loggedIn.$id });
 
-    if (!accounts) return null;
+    if (!accounts) {
+        return (
+            <div className="transactions">
+                <HeaderBox title="Transaction History" subtext="Your accounts could not be loaded. Please refresh the page." />
+            </div>
+        );
+    }
 
-    const accountsData = accounts.data;
+    // "View all" and the account cards link here with ?id= to show one account.
+    const accountsData: Account[] = accounts.data;
+    const selected = accountsData.filter((acc) => acc.appwriteItemId === id);
+    const shown = selected.length > 0 ? selected : accountsData;
 
     // Fetch full details for each account
     const allAccounts = await Promise.all(
-        accountsData.map(async (acc: Account) => {
+        shown.map(async (acc: Account) => {
             const details = await getAccount({ appwriteItemId: acc.appwriteItemId });
             return details;
         })
@@ -38,23 +50,36 @@ const TransactionHistory = async () => {
     return (
         <div className="transactions">
             <div className="transactions-header">
-                <section className="flex items-center justify-right gap-165">
+                <section className="flex w-full flex-wrap items-center justify-between gap-4">
                     <HeaderBox
                         title="Transaction History"
-                        subtext="See all your accounts and transactions."
+                        subtext={selected.length > 0 ? "Transactions for one account." : "See all your accounts and transactions."}
                     />
-                    <a
-                        href="/api/transactions-pdf"
-                        target="_blank"
-                        className="px-4 py-2 bg-blue-600 text-white rounded-lg"
-                    >
-                        Download PDF
-                    </a>
+                    {accountsData.length > 0 && (
+                        <a
+                            href="/api/transactions-pdf"
+                            className="px-4 py-2 bg-blue-600 text-white rounded-lg whitespace-nowrap"
+                        >
+                            Download PDF
+                        </a>
+                    )}
                 </section>
+                {selected.length > 0 && accountsData.length > 1 && (
+                    <Link href="/transaction-history" className="view-all-btn w-fit">
+                        Show all accounts
+                    </Link>
+                )}
             </div>
 
+            {accountsData.length === 0 && (
+                <div className="flex flex-col gap-4">
+                    <p className="text-14 text-gray-600">You don&apos;t have an account yet, so there are no transactions.</p>
+                    <div><OpenAccountButton kind="bank" primary /></div>
+                </div>
+            )}
+
             <div className="space-y-10">
-                {allAccounts.map((account, index) => (
+                {allAccounts.filter(Boolean).map((account, index) => (
                     <div key={index} className="space-y-6">
                         {/* Blue Bold Separator */}
                         {index > 0 && (
@@ -84,7 +109,7 @@ const TransactionHistory = async () => {
                         </div>
 
                         {/* FULL TRANSACTION TABLE */}
-                        <TransactionsTable transactions={account?.transactions} />
+                        <TransactionsTable transactions={account?.transactions ?? []} />
                     </div>
                 ))}
             </div>

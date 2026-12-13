@@ -92,7 +92,8 @@ const PaymentTransferForm = ({ accounts }: PaymentTransferFormProps) => {
             name: "",
             email: "",
             amount: "",
-            senderBank: "",
+            // The dropdown shows the first account, so it is selected from the start.
+            senderBank: accounts[0]?.appwriteItemId ?? "",
             sharableId: "",
         },
     });

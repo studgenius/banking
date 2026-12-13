@@ -1,8 +1,8 @@
 /* eslint-disable no-unused-vars */
 
 declare type SearchParamProps = {
-  params?: { [key: string]: string }; // optional if you’re not using route params
-  searchParams?: { id?: string; page?: string }; // the query params we care about
+  params: Promise<{ [key: string]: string }>;
+  searchParams: Promise<{ id?: string; page?: string }>; // Next.js 15+ passes these as promises
 };
 
 // ========================================
@@ -66,6 +66,7 @@ declare type Account = {
   appwriteItemId: string;
   sharableId: string;
   status?: string;
+  kind?: string;
   currency?: string;
   transactions: Transaction[];
 };
@@ -192,12 +193,6 @@ declare interface PaginationProps {
   totalPages: number;
 }
 
-declare interface PlaidLinkProps {
-  user: User;
-  variant?: "primary" | "ghost" | "default";
-  dwollaCustomerId?: string;
-}
-
 // declare type User = sdk.Models.Document & {
 //   accountId: string;
 //   email: string;
@@ -293,13 +288,6 @@ declare interface getTransactionsProps {
   accessToken: string;
 }
 
-declare interface CreateFundingSourceOptions {
-  customerId: string; // Dwolla Customer ID
-  fundingSourceName: string; // Dwolla Funding Source Name
-  plaidToken: string; // Plaid Account Processor Token
-  _links: object; // Dwolla On Demand Authorization Link
-}
-
 declare interface CreateTransactionProps {
   name: string;
   amount: string;
@@ -321,10 +309,6 @@ declare interface signInProps {
 
 declare interface getUserInfoProps {
   userId: string;
-}
-
-declare interface exchangePublicTokenProps {
-  publicToken: string;
 }
 
 declare interface createBankAccountProps {
