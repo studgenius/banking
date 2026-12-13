@@ -48,7 +48,7 @@ async function finishSignIn(userId: string, meta: Awaited<ReturnType<typeof requ
 export const signIn = async ({ email, password }: signInProps): Promise<SignInResult> => {
     const meta = await requestMeta();
     if (isDemoEmail(email) && !demoAccountsEnabled()) {
-        return { ok: false, error: "Demo accounts only work on sandbox previews." };
+        return { ok: false, error: "Demo accounts are turned off." };
     }
     try {
         const supabase = await createSessionClient();
@@ -73,7 +73,7 @@ export const signIn = async ({ email, password }: signInProps): Promise<SignInRe
 // Sandbox previews only: creates the demo user and balances if needed, then
 // signs in as that user.
 export const signInAsDemo = async ({ personaId }: { personaId: string }): Promise<SignInResult> => {
-    if (!demoAccountsEnabled()) return { ok: false, error: "Demo accounts only work on sandbox previews." };
+    if (!demoAccountsEnabled()) return { ok: false, error: "Demo accounts are turned off." };
     const persona = DEMO_PERSONAS.find((p) => p.id === personaId);
     if (!persona) return { ok: false, error: "Unknown demo account." };
     const meta = await requestMeta();
