@@ -1,13 +1,10 @@
 'use server';
 
 import { headers } from "next/headers";
-import { revalidatePath } from "next/cache";
-import { CountryCode, Products } from "plaid";
 
-import { plaidClient } from "../plaid";
 import { parseStringify } from "../utils";
 import { createSessionClient } from "../supabase/server";
-import { createBankAccount, getUserInfo, updateProfile, writeAudit } from "../server/data";
+import { getUserInfo, updateProfile, writeAudit } from "../server/data";
 import { registerDevice } from "../server/devices";
 import { DEMO_PERSONAS, DEMO_PASSWORD, demoAccountsEnabled, demoEmail, ensureDemoPersona, isDemoEmail } from "../server/demo";
 
@@ -150,64 +147,5 @@ export const logoutAccount = async () => {
         return true;
     } catch {
         return null;
-    }
-};
-
-export const createLinkToken = async (_user?: User) => {
-    try {
-        // Ignore the argument: the link token is always for the signed-in user.
-        const user = await getLoggedInUser();
-        if (!user) throw new Error("Not signed in");
-
-        const response = await plaidClient.linkTokenCreate({
-            user: { client_user_id: user.$id },
-            client_name: `${user.firstName} ${user.lastName}`,
-            products: ["auth", "transactions"] as Products[],
-            language: "en",
-            country_codes: ["US"] as CountryCode[],
-        });
-
-        return parseStringify({ linkToken: response.data.link_token });
-    } catch (error) {
-        console.log(error);
-    }
-};
-
-// Links a Plaid sandbox bank account. Plaid only covers US/EU banks, so this
-// stays as a demo provider until the partner bank and mobile money adapters exist.
-export const exchangePublicToken = async ({ publicToken }: exchangePublicTokenProps) => {
-    try {
-        const user = await getLoggedInUser();
-        if (!user) throw new Error("Not signed in");
-
-        const response = await plaidClient.itemPublicTokenExchange({ public_token: publicToken });
-        const accessToken = response.data.access_token;
-
-        const accountResponse = await plaidClient.accountsGet({ access_token: accessToken });
-        const accountData = accountResponse.data.accounts[0];
-
-        const bank = await createBankAccount({
-            userId: user.$id,
-            kind: "bank",
-            provider: "plaid_sandbox",
-            displayName: accountData.official_name || accountData.name,
-            maskedNumber: accountData.mask,
-            externalRef: accountData.account_id,
-            accessToken,
-        });
-
-        await writeAudit({
-            actorId: user.$id,
-            action: "account.link",
-            targetType: "financial_account",
-            targetId: bank.$id,
-            metadata: { provider: "plaid_sandbox" },
-            ...(await requestMeta()),
-        });
-
-        revalidatePath("/");
-        return parseStringify({ publicTokenExchange: "complete" });
-    } catch (error) {
-        console.log("An error occurred while exchanging the Plaid token:", error);
     }
 };
