@@ -12,6 +12,7 @@ import { hasStrongSession, verifyFreshCode } from "../server/step-up";
 import { listRails, railReady, RailError, type RailProvider } from "../rails";
 import { normalizeCameroonMsisdn } from "../rails/msisdn";
 import { getLoggedInUser } from "./user.actions";
+import { isDemoUserId } from "../server/demo";
 
 export type RailOption = {
     provider: RailProvider;
@@ -83,6 +84,12 @@ function parseCommon(input: { accountId: string; provider: string; amount: strin
     return { amountMinor, msisdn, rail } as const;
 }
 
+/** Demo money must never reach a real wallet, and real money never a demo account. */
+async function demoRailRefusal(userId: string, provider: string) {
+    if (provider === "sandbox") return null;
+    return (await isDemoUserId(userId)) ? "Demo accounts can only use the sandbox mobile money rail." : null;
+}
+
 /** Adds money to one of the user's accounts from their mobile money wallet. */
 export const topUpFromMobileMoney = async (input: {
     accountId: string;
@@ -97,6 +104,8 @@ export const topUpFromMobileMoney = async (input: {
         const parsed = parseCommon(input);
         if ("error" in parsed) return { ok: false, error: parsed.error as string };
         if (!parsed.rail.canAddMoney) return { ok: false, error: parsed.rail.note ?? `${parsed.rail.displayName} can't be used to add money yet.` };
+        const demoRefusal = await demoRailRefusal(user.$id, parsed.rail.provider);
+        if (demoRefusal) return { ok: false, error: demoRefusal };
 
         const bank = await getBank({ documentId: input.accountId });
         if (!bank || bank.userId !== user.$id) return { ok: false, error: "Choose one of your own accounts." };
@@ -140,6 +149,8 @@ export const sendToMobileMoney = async (input: {
         const parsed = parseCommon(input);
         if ("error" in parsed) return { ok: false, error: parsed.error as string };
         if (!parsed.rail.canSendMoney) return { ok: false, error: parsed.rail.note ?? `${parsed.rail.displayName} can't receive payouts yet.` };
+        const demoRefusal = await demoRailRefusal(user.$id, parsed.rail.provider);
+        if (demoRefusal) return { ok: false, error: demoRefusal };
 
         const bank = await getBank({ documentId: input.accountId });
         if (!bank || bank.userId !== user.$id) return { ok: false, error: "Choose one of your own accounts." };

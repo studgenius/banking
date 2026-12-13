@@ -2,7 +2,7 @@
 import { createSessionClient } from "../supabase/server";
 import { demoAccountsEnabled } from "./demo";
 
-/** True for sandbox demo users, who may skip two-step codes on previews. */
+/** True for demo users while demo accounts are on; they may skip two-step codes. */
 export async function isSandboxDemoUser() {
     if (!demoAccountsEnabled()) return false;
     const supabase = await createSessionClient();

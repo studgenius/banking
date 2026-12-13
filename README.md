@@ -45,6 +45,7 @@ Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/bui
 | `SUPABASE_SECRET_KEY` | Yes | The `sb_secret_…` key, server only. `SUPABASE_SERVICE_ROLE_KEY` is accepted too. Never prefix it with `NEXT_PUBLIC_`. |
 | `PLAID_CLIENT_ID`, `PLAID_SECRET` | For linking demo banks | Plaid sandbox credentials. |
 | `SANDBOX_MODE` | No | `true` shows an "Add test funds" button on My Banks and, on non-production deployments, demo accounts on the sign-in page. Set it for the **Preview** environment in Vercel only. |
+| `ALLOW_DEMO_ACCOUNTS` | No | `true` turns on demo accounts on any deployment, production included. For testing only: delete it before launch. |
 | `DEMO_EMAIL_DOMAIN` | No | Domain of the demo users' emails. Default `demo.bissobesse.test`. |
 | `TOKEN_ENCRYPTION_KEY` | Yes in production | 32 random bytes, base64. Encrypts provider access tokens at rest (AES-256-GCM). Generate with `openssl rand -base64 32`. Keep it out of the database and back it up: losing it means relinking banks. |
 
@@ -89,9 +90,9 @@ Key rules the schema enforces:
 - Sending money requires a session that passed two-step sign-in.
 - Each sign-in records the device (a random httpOnly cookie, stored hashed). A new device creates a risk event and an alert. Users can remove devices and sign out all other sessions.
 
-## Demo accounts (sandbox previews only)
+## Demo accounts
 
-When `SANDBOX_MODE=true` **and** the deployment is not Vercel production (`VERCEL_ENV` is not `production`), the sign-in page lists demo users. One click creates the user if needed (email already confirmed), opens its accounts with opening balances in FCFA, and signs in. Balances are seeded once per account, so clicking again does not add more money.
+Demo accounts are on when `ALLOW_DEMO_ACCOUNTS=true` (any deployment, production included: **delete it before launch**), or on sandbox previews (`SANDBOX_MODE=true` and `VERCEL_ENV` is not `production`). While they are on, the sign-in page lists demo users. One click creates the user if needed (email already confirmed), opens its accounts with opening balances in FCFA, and signs in. Balances are seeded once per account, so clicking again does not add more money.
 
 | User | Email | Accounts and opening balances |
 | --- | --- | --- |
@@ -99,9 +100,9 @@ When `SANDBOX_MODE=true` **and** the deployment is not Vercel production (`VERCE
 | Paul Mbarga (Douala) | `paul@demo.bissobesse.test` | Compte courant 1 200 000 FCFA, Épargne 2 500 000 FCFA |
 | Fatou Bello (Garoua) | `fatou@demo.bissobesse.test` | Orange Money 45 000 FCFA |
 
-Password for all of them: `Sandbox-Demo-2026!` (once a demo user exists, the normal sign-in form works too). Demo users may send money without two-step sign-in, on sandbox previews only, so transfers between them can be tried right away.
+Password for all of them: `Sandbox-Demo-2026!` (once a demo user exists, the normal sign-in form works too). While demo accounts are on, demo users may send money without two-step sign-in, so transfers between them can be tried right away. Demo users can only send to, and receive from, other demo users, so demo money never reaches a real customer.
 
-Guards: outside sandbox previews the demo buttons are hidden, `signInAsDemo` refuses, and sign-in with a demo email is refused even if the users exist in the database. Sign-up with a demo email is always refused. The money is ledger entries against the `float:partner_bank` system account, not real money.
+Guards: while demo accounts are off the demo buttons are hidden, `signInAsDemo` refuses, and sign-in with a demo email is refused even if the users exist in the database. Sign-up with a demo email is always refused. The money is ledger entries against the `float:partner_bank` system account, not real money.
 
 ### Fraud rules v1
 

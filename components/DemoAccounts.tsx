@@ -5,8 +5,7 @@ import { useState } from "react";
 import { signInAsDemo } from "@/lib/actions/user.actions";
 import { Button } from "./ui/button";
 
-// Shown on the sign-in page of sandbox previews only (SANDBOX_MODE=true and
-// not Vercel production). One click creates the demo user if needed and signs in.
+// Shown on the sign-in page only while demo accounts are on (see lib/server/demo.ts). One click creates the demo user if needed and signs in.
 const DemoAccounts = ({ personas, password }: { personas: DemoPersonaSummary[]; password: string }) => {
     const router = useRouter();
     const [busy, setBusy] = useState<string | null>(null);
@@ -29,7 +28,7 @@ const DemoAccounts = ({ personas, password }: { personas: DemoPersonaSummary[]; 
     return (
         <aside className="flex w-full max-w-[420px] flex-col gap-3 rounded-lg border border-dashed border-gray-300 p-4">
             <div>
-                <p className="text-14 font-semibold text-gray-900">Sandbox demo accounts</p>
+                <p className="text-14 font-semibold text-gray-900">Demo accounts</p>
                 <p className="text-12 text-gray-600">
                     Test money only. Password for all: <code>{password}</code>
                 </p>
