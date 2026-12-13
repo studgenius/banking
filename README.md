@@ -63,6 +63,8 @@ The schema lives in `supabase/migrations/`, applied in file-name order:
 2. `20261207000100_auth_profile_and_system_accounts.sql`: creates a profile on sign-up and adds the system ledger accounts.
 3. `20261207000200_deposits.sql`: `post_deposit(...)`, which credits an account from a system account (sandbox test funds, demo balances).
 4. `20261213000000_data_api_grants.sql`: explicit table grants. Supabase projects created after 30 May 2026 no longer grant new tables to the API roles, so without this file every query fails with "permission denied" and nobody can sign in. It also creates missing profiles for users who signed up before the schema existed. Safe to run more than once.
+5. `20261213000100_risk_holds.sql`: held transfers for the fraud rules (`create_held_transfer`, `release_held_transfer`, `cancel_held_transfer`).
+6. `20261213000200_rails_currencies_iso20022.sql`: a `currencies` table (minor units per currency), `rail_operations` for mobile money and other outside rails, in-flight ledger accounts, and `payment_messages` for ISO 20022 pacs.008 messages.
 
 Apply them one of two ways:
 
@@ -120,3 +122,34 @@ Every outgoing transfer is scored before money moves (`lib/risk-rules.ts`, teste
 - **Freeze:** the account is frozen and the transfer stopped; only a compliance review can lift an automatic freeze.
 - Every decision is stored in `risk_events`, every response raises an alert, and all of it is in the audit log.
 - Users can freeze their own account instantly on My Banks and unfreeze it with a code.
+
+## Payment rails (mobile money, GIMAC, PAPSS)
+
+Every outside payment network sits behind one adapter interface (`lib/rails/types.ts`), so the ledger, the fraud rules and the screens don't depend on any one provider. The **Mobile Money** page adds money from a wallet (collection) or sends money to a wallet (payout).
+
+How money moves:
+
+1. The ledger records the operation first. A payout moves the money from the customer to an `inflight:<provider>` account at once, so it can't be spent twice.
+2. The adapter calls the provider, using our operation ID as its idempotency key.
+3. When the provider confirms, `complete_rail_operation` settles it: a successful payout moves to the provider's float, and a failed payout gives the money back. Collections credit the customer only once the provider confirms.
+4. Provider callbacks arrive at `/api/rails/<provider>/webhook/<operation id>`. The body is never trusted: a callback only makes the server ask the provider for the real status. Users can also press **Check status**.
+
+Payouts go through the fraud rules like transfers. When a rule asks for a step-up, the user types a fresh authenticator code in the same form.
+
+| Provider | Status | Environment variables |
+| --- | --- | --- |
+| Sandbox (test only) | On when `SANDBOX_MODE=true`. Numbers ending 0000 fail, 1111 stay pending until a status check, anything else succeeds. | `SANDBOX_MODE` |
+| MTN MoMo | Collections (request to pay) and payouts (disbursement) | `MTN_MOMO_BASE_URL` (`https://sandbox.momodeveloper.mtn.com` for the sandbox), `MTN_MOMO_TARGET_ENV` (`sandbox` or `mtncameroon`), `MTN_MOMO_CURRENCY` (optional; the sandbox only accepts EUR), `MTN_MOMO_COLLECTION_SUBSCRIPTION_KEY`, `MTN_MOMO_COLLECTION_API_USER`, `MTN_MOMO_COLLECTION_API_KEY`, and the same three with `DISBURSEMENT` for payouts |
+| Orange Money | Collections through Orange Web Payment (the customer approves on Orange's page). Payouts need the Orange Cameroon merchant API. | `ORANGE_MONEY_AUTH_HEADER` (the "Basic ..." header from the Orange Developer dashboard), `ORANGE_MONEY_MERCHANT_KEY`, `ORANGE_MONEY_CURRENCY` (`OUV` on Orange's test environment), `ORANGE_MONEY_BASE_URL` (optional) |
+| GIMACPAY | Listed, needs the partner bank's GIMAC connection | |
+| PAPSS | Listed, needs a PAPSS participant bank | |
+
+`APP_URL` (optional) sets the public address used for callbacks and return pages; on Vercel it is worked out automatically. `INSTITUTION_BIC` (optional) is used as our agent in ISO 20022 messages.
+
+All provider keys are server-only: never prefix them with `NEXT_PUBLIC_`.
+
+### Currencies and ISO 20022
+
+- Amounts are integers in each currency's minor units (`lib/currency.ts`, mirrored by the `currencies` table): XAF and XOF have none, NGN, GHS, KES, ZAR, JMD, BBD and TTD have two.
+- Every completed internal transfer, payout and confirmed collection gets an ISO 20022 `pacs.008.001.08` message (`lib/iso20022/pacs008.ts`), stored in `payment_messages` with its UETR. This is the format PAPSS uses. Validate it against the scheme's own usage guidelines before connecting to PAPSS.
+
