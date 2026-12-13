@@ -4,6 +4,7 @@ import { getAccounts } from '@/lib/actions/bank.actions';
 import { getLoggedInUser } from '@/lib/actions/user.actions';
 import React from 'react'
 import SandboxFundsButton from '@/components/SandboxFundsButton';
+import AccountFreezeControl from '@/components/AccountFreezeControl';
 
 const MyBanks = async () => {
     const loggedIn = await getLoggedInUser();
@@ -43,6 +44,7 @@ const MyBanks = async () => {
                                     account={a}
                                     userName={loggedIn?.firstName}
                                 />
+                                <AccountFreezeControl accountId={a.id} frozen={a.status === "frozen"} />
                                 {sandbox && <SandboxFundsButton accountId={a.id} />}
                             </div>
                         ))}

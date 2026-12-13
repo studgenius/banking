@@ -18,6 +18,7 @@ type AccountRow = {
     external_ref: string | null;
     provider_token_encrypted: string | null;
     share_id: string;
+    frozen_reason?: string | null;
 };
 
 function toBank(row: AccountRow): Bank {
@@ -33,6 +34,7 @@ function toBank(row: AccountRow): Bank {
         maskedNumber: row.masked_number ?? "",
         currency: row.currency,
         status: row.status,
+        frozenReason: row.frozen_reason ?? null,
     };
 }
 
@@ -251,4 +253,84 @@ export async function writeAudit(entry: {
     } catch (e) {
         console.error("audit_log insert failed:", e);
     }
+}
+
+// --- Fraud rules v1: holds, freezes, alerts and compliance cases ----------
+
+export async function createHeldTransfer(args: {
+    fromAccountId: string;
+    toAccountId: string;
+    amountMinor: number;
+    idempotencyKey: string;
+    userId: string;
+    holdReason: string;
+    riskScore: number;
+    note?: string;
+    recipientEmail?: string;
+}): Promise<string> {
+    const { data, error } = await createAdminClient().rpc("create_held_transfer", {
+        p_from_account: args.fromAccountId,
+        p_to_account: args.toAccountId,
+        p_amount_minor: args.amountMinor,
+        p_idempotency_key: args.idempotencyKey,
+        p_created_by: args.userId,
+        p_hold_reason: args.holdReason,
+        p_risk_score: args.riskScore,
+        p_note: args.note ?? null,
+        p_recipient_email: args.recipientEmail ?? null,
+    });
+    if (error) throw new LedgerError(error.message);
+    return data as string;
+}
+
+export async function releaseHeldTransfer(transferId: string, userId: string): Promise<void> {
+    const { error } = await createAdminClient().rpc("release_held_transfer", { p_transfer: transferId, p_user: userId });
+    if (error) throw new LedgerError(error.message);
+}
+
+export async function cancelHeldTransfer(transferId: string, userId: string): Promise<void> {
+    const { error } = await createAdminClient().rpc("cancel_held_transfer", { p_transfer: transferId, p_user: userId });
+    if (error) throw new LedgerError(error.message);
+}
+
+export async function getHeldTransfers(userId: string) {
+    const { data, error } = await createAdminClient()
+        .from("transfers")
+        .select("id, amount_minor, currency, note, hold_reason, created_at, to_account_id")
+        .eq("created_by", userId)
+        .eq("status", "held")
+        .order("created_at", { ascending: false });
+    if (error) fail("getHeldTransfers", error);
+    return data ?? [];
+}
+
+export async function setAccountFrozen(accountId: string, frozen: boolean, reason?: string) {
+    const { error } = await createAdminClient()
+        .from("financial_accounts")
+        .update(frozen
+            ? { status: "frozen", frozen_reason: reason ?? null, frozen_at: new Date().toISOString() }
+            : { status: "active", frozen_reason: null, frozen_at: null })
+        .eq("id", accountId)
+        .neq("status", "closed");
+    if (error) fail("setAccountFrozen", error);
+}
+
+export async function createAlert(args: { userId: string; kind: string; title: string; body: string; riskEventId?: string | null }) {
+    const { error } = await createAdminClient().from("alerts").insert({
+        user_id: args.userId,
+        kind: args.kind,
+        title: args.title,
+        body: args.body,
+        risk_event_id: args.riskEventId ?? null,
+    });
+    if (error) console.error("alert insert failed:", error.message);
+}
+
+export async function openComplianceCase(args: { userId: string; reason: string; riskEventIds: string[] }) {
+    const { error } = await createAdminClient().from("compliance_cases").insert({
+        user_id: args.userId,
+        reason: args.reason,
+        risk_event_ids: args.riskEventIds,
+    });
+    if (error) console.error("compliance case insert failed:", error.message);
 }

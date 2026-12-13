@@ -100,3 +100,22 @@ When `SANDBOX_MODE=true` **and** the deployment is not Vercel production (`VERCE
 Password for all of them: `Sandbox-Demo-2026!` (once a demo user exists, the normal sign-in form works too). Demo users may send money without two-step sign-in, on sandbox previews only, so transfers between them can be tried right away.
 
 Guards: outside sandbox previews the demo buttons are hidden, `signInAsDemo` refuses, and sign-in with a demo email is refused even if the users exist in the database. Sign-up with a demo email is always refused. The money is ledger entries against the `float:partner_bank` system account, not real money.
+
+### Fraud rules v1
+
+Every outgoing transfer is scored before money moves (`lib/risk-rules.ts`, tested in `tests/risk-rules.test.ts`; run `npm test`). Limits are in FCFA in `RISK_LIMITS`.
+
+| Rule | Trigger | Response |
+| --- | --- | --- |
+| Velocity (count) | More than 5 transfers in 60 minutes | Hold |
+| Velocity (amount) | More than 500 000 FCFA sent in 60 minutes | Hold |
+| Large amount | Above 200 000 FCFA, or 5x the account's 30-day average | Hold |
+| New device | Over 50 000 FCFA from a device first seen under 24 hours ago | Hold |
+| New recipient | First transfer to someone, over 100 000 FCFA | Step-up (a hold when combined with other signals) |
+| Mule pattern | Money from 3+ senders in 24 hours, then 80%+ of the balance sent out | Freeze the account and open a compliance case |
+| Removed device or 5+ wrong two-step codes in an hour | | Block |
+
+- **Hold:** the transfer is saved as `held` and no money moves. The user confirms it with a fresh code (or cancels) under Security.
+- **Freeze:** the account is frozen and the transfer stopped; only a compliance review can lift an automatic freeze.
+- Every decision is stored in `risk_events`, every response raises an alert, and all of it is in the audit log.
+- Users can freeze their own account instantly on My Banks and unfreeze it with a code.
