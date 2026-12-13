@@ -1,135 +1,156 @@
 'use server';
 
-import { createAdminClient, createSessionClient } from "../appwrite";
-import { ID } from "node-appwrite";
-import { cookies } from "next/headers";
-import { extractCustomerIdFromUrl, parseStringify } from "../utils";
-import { CountryCode, ProcessorTokenCreateRequest, ProcessorTokenCreateRequestProcessorEnum, Products } from "plaid";
+import { headers } from "next/headers";
+import { revalidatePath } from "next/cache";
+import { CountryCode, Products } from "plaid";
 
 import { plaidClient } from "../plaid";
-import { revalidatePath } from "next/cache";
-import { addFundingSource, createDwollaCustomer } from "../server/dwolla";
-import { createBankAccount, getUserInfo } from "../server/data";
-import { newShareId } from "../server/crypto";
+import { parseStringify } from "../utils";
+import { createSessionClient } from "../supabase/server";
+import { createBankAccount, getUserInfo, updateProfile, writeAudit } from "../server/data";
+import { registerDevice } from "../server/devices";
+import { DEMO_PERSONAS, DEMO_PASSWORD, demoAccountsEnabled, demoEmail, ensureDemoPersona, isDemoEmail } from "../server/demo";
 
 // Every export in this file is a server action: anyone can call it from the
 // browser with any arguments. Never trust a user ID passed in; read the user
 // from the session instead.
 
-const {
-    APPWRITE_DATABASE_ID: DATABASE_ID,
-    APPWRITE_USER_COLLECTION_ID: USER_COLLECTION_ID,
-} = process.env;
-
-const SESSION_COOKIE = {
-    path: "/",
-    httpOnly: true,
-    sameSite: "strict" as const,
-    // Only plain http on a local dev server may send the cookie without TLS.
-    secure: process.env.NODE_ENV === "production",
-};
-
-export const signIn = async ({ email, password }: signInProps) => {
-    try {
-        const { account } = await createAdminClient();
-        const session = await account.createEmailPasswordSession({
-            email,
-            password,
-        });
-
-        //Store session in cookie
-        const cookieStore = await cookies();
-        cookieStore.set("appwrite-session", session.secret, SESSION_COOKIE);
-
-        const user = await getUserInfo({ userId: session.userId })
-
-        return parseStringify(user);
-    } catch (error) {
-        console.error('❌ Sign-in failed:', error);
-        return null; // ❗ return something falsy but explicit
-    }
+async function requestMeta() {
+    const h = await headers();
+    const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() || null;
+    return { ip, userAgent: h.get("user-agent"), origin: h.get("origin") ?? `https://${h.get("host")}` };
 }
 
-export const signUp = async ({ password, ...userData }: SignUpParams) => {
-    const { email, firstName, lastName } = userData;
+// Turns a Supabase or database error into a message that says what to fix.
+function signInErrorMessage(error: unknown): string {
+    const message = error instanceof Error ? error.message : String(error ?? "");
+    if (/is not set/.test(message)) {
+        return "The app is missing its Supabase settings. Check the environment variables and redeploy.";
+    }
+    if (/invalid api key|jwt|apikey/i.test(message)) {
+        return "The Supabase keys don't match the Supabase project. Check the environment variables and redeploy.";
+    }
+    if (/permission denied|42501|relation .* does not exist|schema cache/i.test(message)) {
+        return "The database isn't set up yet. Run the SQL files in supabase/migrations on the Supabase project.";
+    }
+    if (/fetch failed|ENOTFOUND|ECONNREFUSED/i.test(message)) {
+        return "The app can't reach Supabase. Check NEXT_PUBLIC_SUPABASE_URL.";
+    }
+    return "Sign-in failed. Please try again.";
+}
 
-    let newUserAccount;
+async function finishSignIn(userId: string, meta: Awaited<ReturnType<typeof requestMeta>>, action: string): Promise<SignInResult> {
+    await writeAudit({ actorId: userId, action, ...meta });
+    await registerDevice(userId, meta.userAgent, meta.ip);
+    const user = await getUserInfo({ userId });
+    if (!user) return { ok: false, error: "Your profile could not be loaded. Please try again." };
+    return { ok: true, user: parseStringify(user) };
+}
 
+export const signIn = async ({ email, password }: signInProps): Promise<SignInResult> => {
+    const meta = await requestMeta();
+    if (isDemoEmail(email) && !demoAccountsEnabled()) {
+        return { ok: false, error: "Demo accounts only work on sandbox previews." };
+    }
     try {
-        // 1️⃣ Create the user (admin privileges)
-        const { account, database } = await createAdminClient();
-
-        newUserAccount = await account.create({
-            userId: ID.unique(),
-            email,
-            password,
-            name: `${firstName} ${lastName}`,
-        });
-
-        if (!newUserAccount) throw new Error("Error creating user")
-
-        const dwollaCustomerUrl = await createDwollaCustomer({
-            ...userData,
-            type: 'personal',
-        })
-
-        if (!dwollaCustomerUrl) throw new Error("Error creating Dwolla customer")
-
-        const dwollaCustomerId = extractCustomerIdFromUrl(dwollaCustomerUrl);
-
-        const newUser = await database.createDocument({
-            databaseId: DATABASE_ID!,
-            collectionId: USER_COLLECTION_ID!,
-            documentId: ID.unique(),
-            data: {
-                ...userData,
-                userId: newUserAccount.$id,
-                dwollaCustomerId,
-                dwollaCustomerUrl
+        const supabase = await createSessionClient();
+        const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+        if (error || !data.user) {
+            await writeAudit({ action: "auth.sign_in_failed", metadata: { email, code: error?.code ?? null }, ...meta });
+            if (error?.code === "email_not_confirmed") {
+                return { ok: false, error: "Confirm your email first: open the link we sent you, then sign in." };
             }
-        })
-
-        // 2️⃣ Create a session for the new user
-        const session = await account.createEmailPasswordSession({
-            email,
-            password,
-        });
-
-        // 3️⃣ Store session cookie
-        const cookieStore = await cookies();
-        cookieStore.set("appwrite-session", session.secret, SESSION_COOKIE);
-
-        return parseStringify(newUser);
+            if (error?.code === "invalid_credentials" || error?.status === 400) {
+                return { ok: false, error: "Wrong email or password." };
+            }
+            return { ok: false, error: signInErrorMessage(error) };
+        }
+        return await finishSignIn(data.user.id, meta, "auth.sign_in");
     } catch (error) {
-        console.error("Error", error);
-        throw error;
+        console.error("Sign-in failed:", error);
+        return { ok: false, error: signInErrorMessage(error) };
     }
 };
 
-// ... your initilization functions
-export async function getLoggedInUser() {
+// Sandbox previews only: creates the demo user and balances if needed, then
+// signs in as that user.
+export const signInAsDemo = async ({ personaId }: { personaId: string }): Promise<SignInResult> => {
+    if (!demoAccountsEnabled()) return { ok: false, error: "Demo accounts only work on sandbox previews." };
+    const persona = DEMO_PERSONAS.find((p) => p.id === personaId);
+    if (!persona) return { ok: false, error: "Unknown demo account." };
+    const meta = await requestMeta();
     try {
-        const { account } = await createSessionClient();
-        const result = await account.get();
-
-        const user = await getUserInfo({ userId: result.$id })
-
-        return parseStringify(user);
+        await ensureDemoPersona(persona);
+        const supabase = await createSessionClient();
+        const { data, error } = await supabase.auth.signInWithPassword({ email: demoEmail(persona), password: DEMO_PASSWORD });
+        if (error || !data.user) return { ok: false, error: signInErrorMessage(error) };
+        return await finishSignIn(data.user.id, meta, "auth.sign_in_demo");
     } catch (error) {
+        console.error("Demo sign-in failed:", error);
+        return { ok: false, error: signInErrorMessage(error) };
+    }
+};
+
+export const signUp = async ({ password, ...userData }: SignUpParams): Promise<SignUpResult> => {
+    const { email, firstName, lastName } = userData;
+    const meta = await requestMeta();
+    if (isDemoEmail(email)) return { ok: false, error: "This email address is reserved for demo accounts." };
+    try {
+        const supabase = await createSessionClient();
+        const { data, error } = await supabase.auth.signUp({
+            email,
+            password,
+            options: {
+                emailRedirectTo: `${meta.origin}/auth/callback`,
+                data: { first_name: firstName, last_name: lastName, preferred_language: "fr" },
+            },
+        });
+        if (error || !data.user) {
+            return { ok: false, error: error?.message ?? "Sign-up failed." };
+        }
+
+        // The profile row is created by a database trigger; fill in the rest.
+        await updateProfile(data.user.id, {
+            address_line: userData.address1 || null,
+            city: userData.city || null,
+            date_of_birth: userData.dateOfBirth || null,
+        });
+        await writeAudit({ actorId: data.user.id, action: "auth.sign_up", ...meta });
+
+        // With email confirmation on (the Supabase default), there is no session yet.
+        if (!data.session) return { ok: true, needsEmailConfirmation: true };
+        await registerDevice(data.user.id, meta.userAgent, meta.ip);
+
+        return { ok: true, needsEmailConfirmation: false, user: parseStringify(await getUserInfo({ userId: data.user.id })) };
+    } catch (error) {
+        console.error("Sign-up failed:", error);
+        return { ok: false, error: "Sign-up failed. Please try again." };
+    }
+};
+
+export async function getLoggedInUser(): Promise<User | null> {
+    try {
+        const supabase = await createSessionClient();
+        // getUser() checks the token with Supabase; never trust getSession() on the server.
+        const { data, error } = await supabase.auth.getUser();
+        if (error || !data.user) return null;
+        return parseStringify(await getUserInfo({ userId: data.user.id }));
+    } catch {
         return null;
     }
 }
 
 export const logoutAccount = async () => {
     try {
-        const { account } = await createSessionClient();
-
-        (await cookies()).delete('appwrite-session');
-        await account.deleteSession({ sessionId: 'current' });
-    } catch (error) {
+        const supabase = await createSessionClient();
+        const { data } = await supabase.auth.getUser();
+        await supabase.auth.signOut();
+        if (data.user) await writeAudit({ actorId: data.user.id, action: "auth.sign_out", ...(await requestMeta()) });
+        return true;
+    } catch {
         return null;
     }
-}
+};
 
 export const createLinkToken = async (_user?: User) => {
     try {
@@ -137,85 +158,55 @@ export const createLinkToken = async (_user?: User) => {
         const user = await getLoggedInUser();
         if (!user) throw new Error("Not signed in");
 
-        const tokenParams = {
-            user: {
-                client_user_id: user.$id
-            },
+        const response = await plaidClient.linkTokenCreate({
+            user: { client_user_id: user.$id },
             client_name: `${user.firstName} ${user.lastName}`,
             products: ["auth", "transactions"] as Products[],
-            language: 'en',
-            country_codes: ['US'] as CountryCode[],
-        }
-        const response = await plaidClient.linkTokenCreate(tokenParams);
+            language: "en",
+            country_codes: ["US"] as CountryCode[],
+        });
 
-        return parseStringify({ linkToken: response.data.link_token })
+        return parseStringify({ linkToken: response.data.link_token });
     } catch (error) {
         console.log(error);
     }
-}
+};
 
-export const exchangePublicToken = async ({
-    publicToken,
-}: exchangePublicTokenProps) => {
+// Links a Plaid sandbox bank account. Plaid only covers US/EU banks, so this
+// stays as a demo provider until the partner bank and mobile money adapters exist.
+export const exchangePublicToken = async ({ publicToken }: exchangePublicTokenProps) => {
     try {
-        // The bank is always linked to the signed-in user, never to a user sent by the browser.
         const user = await getLoggedInUser();
         if (!user) throw new Error("Not signed in");
 
-        // Exchange public token for access token and item ID
-        const response = await plaidClient.itemPublicTokenExchange({
-            public_token: publicToken,
-        });
-
+        const response = await plaidClient.itemPublicTokenExchange({ public_token: publicToken });
         const accessToken = response.data.access_token;
-        const itemId = response.data.item_id;
 
-        // Get account information from Plaid using the access token
-        const accountResponse = await plaidClient.accountsGet({
-            access_token: accessToken,
-        });
-
+        const accountResponse = await plaidClient.accountsGet({ access_token: accessToken });
         const accountData = accountResponse.data.accounts[0];
 
-        // Create a processor token for Dwolla using the access token and account ID
-        const request: ProcessorTokenCreateRequest = {
-            access_token: accessToken,
-            account_id: accountData.account_id,
-            processor: "dwolla" as ProcessorTokenCreateRequestProcessorEnum,
-        };
-
-        const processorTokenResponse = await plaidClient.processorTokenCreate(request);
-        const processorToken = processorTokenResponse.data.processor_token;
-
-        // Create a funding source URL for the account using the Dwolla customer ID, processor token, and bank name
-        const fundingSourceUrl = await addFundingSource({
-            dwollaCustomerId: user.dwollaCustomerId,
-            processorToken,
-            bankName: accountData.name,
-        });
-
-        // If the funding source URL is not created, throw an error
-        if (!fundingSourceUrl) throw Error;
-
-        // Create a bank account using the user ID, item ID, account ID, access token, funding source URL, and sharable ID
-        await createBankAccount({
+        const bank = await createBankAccount({
             userId: user.$id,
-            bankId: itemId,
-            accountId: accountData.account_id,
+            kind: "bank",
+            provider: "plaid_sandbox",
+            displayName: accountData.official_name || accountData.name,
+            maskedNumber: accountData.mask,
+            externalRef: accountData.account_id,
             accessToken,
-            fundingSourceUrl,
-            sharableId: newShareId(),
         });
 
-        // Revalidate the path to reflect the changes
+        await writeAudit({
+            actorId: user.$id,
+            action: "account.link",
+            targetType: "financial_account",
+            targetId: bank.$id,
+            metadata: { provider: "plaid_sandbox" },
+            ...(await requestMeta()),
+        });
+
         revalidatePath("/");
-
-        // Return a successful message
-        return parseStringify({
-            publicTokenExchange: "complete",
-        });
-
+        return parseStringify({ publicTokenExchange: "complete" });
     } catch (error) {
-        console.log("An error occured while creating exchanging token:", error);
+        console.log("An error occurred while exchanging the Plaid token:", error);
     }
-}
+};

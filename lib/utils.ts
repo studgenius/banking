@@ -66,14 +66,13 @@ export const formatDateTime = (dateString: Date) => {
   };
 };
 
-export function formatAmount(amount: number): string {
-  const formatter = new Intl.NumberFormat("en-US", {
+// Amounts are whole CFA francs (XAF has no minor unit).
+export function formatAmount(amount: number, currency: string = "XAF"): string {
+  return new Intl.NumberFormat("fr-CM", {
     style: "currency",
-    currency: "USD",
-    minimumFractionDigits: 2,
-  });
-
-  return formatter.format(amount);
+    currency,
+    maximumFractionDigits: currency === "XAF" ? 0 : 2,
+  }).format(amount);
 }
 
 export const parseStringify = (value: any) => JSON.parse(JSON.stringify(value));
@@ -185,15 +184,11 @@ export const getTransactionStatus = (date: Date) => {
 
 export const authFormSchema = (type: string) => z.object({
   // sign up
-  firstName: type === 'sign-in' ? z.string().optional() : z.string().min(3),
-  lastName: type === 'sign-in' ? z.string().optional() : z.string().min(3),
-  address1: type === 'sign-in' ? z.string().optional() : z.string().max(50),
-  apt: type === 'sign-in' ? z.string().optional() : z.string().max(50),
-  city: type === 'sign-in' ? z.string().optional() : z.string().max(50),
-  state: type === 'sign-in' ? z.string().optional() : z.string().min(2).max(2),
-  postalCode: type === 'sign-in' ? z.string().optional() : z.string().min(3).max(6),
+  firstName: type === 'sign-in' ? z.string().optional() : z.string().min(2),
+  lastName: type === 'sign-in' ? z.string().optional() : z.string().min(2),
+  address1: type === 'sign-in' ? z.string().optional() : z.string().max(100).optional(),
+  city: type === 'sign-in' ? z.string().optional() : z.string().max(50).optional(),
   dateOfBirth: type === 'sign-in' ? z.string().optional() : z.string().min(3),
-  ssn: type === 'sign-in' ? z.string().optional() : z.string().min(3),
 
   // both
   email: z.email(),

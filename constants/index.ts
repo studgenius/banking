@@ -19,6 +19,11 @@ export const sidebarLinks = [
     route: "/payment-transfer",
     label: "Transfer Funds",
   },
+  {
+    imgURL: "/icons/monitor.svg",
+    route: "/security",
+    label: "Security",
+  },
 ];
 
 // good_user / good_password - Bank of America

@@ -6,8 +6,9 @@ const AnimatedCounter = ({ amount }: { amount: number }) => {
         <div className="w-full">
             <CountUp
                 decimal=","
-                prefix="$"
-                decimals={2}
+                suffix=" FCFA"
+                separator=" "
+                decimals={0}
                 end={amount} />
         </div>
     )

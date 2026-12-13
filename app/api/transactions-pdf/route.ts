@@ -23,9 +23,9 @@ function formatCategory(category: string | undefined) {
     .join(" ");
 }
 
-// Format amount to 2 decimal places with $ sign
+// Format amount as whole CFA francs
 function formatAmount(amount: number) {
-  return `$${amount.toFixed(2)}`;
+  return `${Math.round(amount).toLocaleString("fr-FR")} FCFA`;
 }
 
 // Format date to readable format (e.g., Nov 27, 2025)
