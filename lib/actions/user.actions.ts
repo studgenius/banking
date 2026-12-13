@@ -24,8 +24,9 @@ async function requestMeta() {
 // Turns a Supabase or database error into a message that says what to fix.
 function signInErrorMessage(error: unknown): string {
     const message = error instanceof Error ? error.message : String(error ?? "");
-    if (/is not set/.test(message)) {
-        return "The app is missing its Supabase settings. Check the environment variables and redeploy.";
+    const missing = message.match(/([A-Z_]+) (?:\(or [A-Z_]+\) )?is not set/);
+    if (missing) {
+        return `The app is missing its Supabase setting ${missing[1]}. Add it in Vercel for this environment and redeploy.`;
     }
     if (/invalid api key|jwt|apikey/i.test(message)) {
         return "The Supabase keys don't match the Supabase project. Check the environment variables and redeploy.";
