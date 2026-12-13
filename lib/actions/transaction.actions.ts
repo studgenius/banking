@@ -19,7 +19,7 @@ import {
 import { assessTransfer, recordRiskEvent } from "../server/risk";
 import { getLoggedInUser } from "./user.actions";
 import { createSessionClient } from "../supabase/server";
-import { demoAccountsEnabled } from "../server/demo";
+import { demoAccountsEnabled, isDemoUserId } from "../server/demo";
 
 const LEDGER_MESSAGES: Record<string, string> = {
     "insufficient funds": "There isn't enough money in this account.",
@@ -36,7 +36,7 @@ async function requestMeta() {
     return { ip: h.get("x-forwarded-for")?.split(",")[0]?.trim() || null, userAgent: h.get("user-agent") };
 }
 
-/** True for sandbox demo users, who may skip two-step codes on previews. */
+/** True for demo users while demo accounts are on; they may skip two-step codes. */
 async function isSandboxDemoUser() {
     if (!demoAccountsEnabled()) return false;
     const supabase = await createSessionClient();
@@ -75,7 +75,7 @@ export const submitTransfer = async ({
         // Sending money needs a session that passed two-step sign-in.
         const supabase = await createSessionClient();
         const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-        // Demo users on sandbox previews may skip it, so testers can try transfers.
+        // Demo users may skip it while demo accounts are on, so testers can try transfers.
         const { data: authData } = await supabase.auth.getUser();
         const isSandboxDemo = demoAccountsEnabled() && authData.user?.app_metadata?.demo === true;
         if (aal?.currentLevel !== "aal2" && !isSandboxDemo) {
@@ -101,6 +101,13 @@ export const submitTransfer = async ({
         }
         if (receiverBank.$id === senderBank.$id) {
             return { ok: false, error: "You cannot send money to the same account." };
+        }
+
+        // Demo money stays among demo users: never to or from a real customer.
+        const senderIsDemo = authData.user?.app_metadata?.demo === true;
+        const receiverIsDemo = receiverBank.userId === user.$id ? senderIsDemo : await isDemoUserId(receiverBank.userId);
+        if (senderIsDemo !== receiverIsDemo) {
+            return { ok: false, error: "Demo accounts can only send money to other demo accounts." };
         }
 
         if (senderBank.status !== "active") {

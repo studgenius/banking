@@ -3,11 +3,11 @@ import DemoAccounts from '@/components/DemoAccounts'
 import { DEMO_PASSWORD, DEMO_PERSONAS, demoAccountsEnabled, demoEmail } from '@/lib/server/demo'
 import React from 'react'
 
-// Read SANDBOX_MODE at request time, not build time.
+// Read the demo settings at request time, not build time.
 export const dynamic = 'force-dynamic'
 
 const SignIn = () => {
-    // Demo accounts appear only on sandbox previews, never in production.
+    // Demo accounts appear only while they are turned on (ALLOW_DEMO_ACCOUNTS or a sandbox preview).
     const personas: DemoPersonaSummary[] = demoAccountsEnabled()
         ? DEMO_PERSONAS.map((p) => ({ id: p.id, name: `${p.firstName} ${p.lastName}`, email: demoEmail(p), city: p.city }))
         : [];

@@ -1,9 +1,10 @@
 // Demo accounts for sandbox testing. Server only, and never exported from a
 // "use server" file.
 //
-// Demo sign-in works only when SANDBOX_MODE=true AND the deployment is not
-// Vercel production (VERCEL_ENV=production). In production, demo emails are
-// refused at sign-in even if the users exist in the database.
+// Demo sign-in works when ALLOW_DEMO_ACCOUNTS=true, or on sandbox previews
+// (SANDBOX_MODE=true and VERCEL_ENV is not production). Otherwise demo emails
+// are refused at sign-in even if the users exist in the database. Demo money
+// can never move to or from a real customer's account.
 import { createAdminClient } from "../supabase/server";
 import { createBankAccount, getBanks, postDeposit } from "./data";
 
@@ -58,8 +59,20 @@ export function isDemoEmail(email: string) {
     return email.trim().toLowerCase().endsWith(`@${DEMO_EMAIL_DOMAIN}`);
 }
 
+/**
+ * Demo accounts are on when ALLOW_DEMO_ACCOUNTS=true (any deployment,
+ * production included: remove it before launch), or on sandbox previews
+ * (SANDBOX_MODE=true and not Vercel production).
+ */
 export function demoAccountsEnabled() {
+    if (process.env.ALLOW_DEMO_ACCOUNTS?.trim() === "true") return true;
     return process.env.SANDBOX_MODE === "true" && process.env.VERCEL_ENV !== "production";
+}
+
+/** True if this user was created as a demo user. */
+export async function isDemoUserId(userId: string): Promise<boolean> {
+    const { data } = await createAdminClient().auth.admin.getUserById(userId);
+    return data?.user?.app_metadata?.demo === true;
 }
 
 async function findUserIdByEmail(email: string): Promise<string | null> {
