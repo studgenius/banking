@@ -10,14 +10,22 @@ function read(...names: string[]): string | undefined {
     return undefined;
 }
 
+// Names the Vercel Supabase integration and older guides use are accepted too.
+const PUBLISHABLE_KEY_NAMES = [
+    "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY",
+    "NEXT_PUBLIC_SUPABASE_ANON_KEY",
+    "SUPABASE_PUBLISHABLE_KEY",
+    "SUPABASE_ANON_KEY",
+];
+
 export function supabaseUrl(): string {
-    const url = read("NEXT_PUBLIC_SUPABASE_URL");
+    const url = read("NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_URL");
     if (!url) throw new Error("NEXT_PUBLIC_SUPABASE_URL is not set");
     return url.replace(/\/+$/, "");
 }
 
 export function supabasePublishableKey(): string {
-    const key = read("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "NEXT_PUBLIC_SUPABASE_ANON_KEY");
+    const key = read(...PUBLISHABLE_KEY_NAMES);
     if (!key) throw new Error("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY (or NEXT_PUBLIC_SUPABASE_ANON_KEY) is not set");
     return key;
 }
@@ -31,5 +39,5 @@ export function supabaseSecretKey(): string {
 
 /** True when the Supabase URL and publishable key are both set. */
 export function hasSupabaseConfig(): boolean {
-    return Boolean(read("NEXT_PUBLIC_SUPABASE_URL") && read("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "NEXT_PUBLIC_SUPABASE_ANON_KEY"));
+    return Boolean(read("NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_URL") && read(...PUBLISHABLE_KEY_NAMES));
 }
